@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="es-AR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#120c2c">
+<meta name="robots" content="noindex">
+<title>Ruleta de premios</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" href="icons/icon-192.png">
+<link rel="stylesheet" href="app.css">
+<script type="module" src="js/app.js"></script>
+</head>
+<body>
+<div class="backdrop" aria-hidden="true"></div>
+
+<header class="top">
+  <h1 id="title" class="title">Ruleta de premios</h1>
+  <span id="backupDot" class="backup-dot" hidden></span>
+</header>
+
+<main id="app">
+  <section id="screen-loading" class="screen center"><p class="muted">Cargando…</p></section>
+
+  <section id="screen-error" class="screen center" hidden>
+    <div class="card narrow">
+      <p class="kicker">Algo salió mal</p>
+      <h2>La app no pudo abrir sus datos</h2>
+      <p class="muted" id="errorText"></p>
+      <button class="btn primary" type="button" onclick="location.reload()">Volver a intentar</button>
+    </div>
+  </section>
+
+  <section id="screen-setup" class="screen center" hidden>
+    <form id="setupForm" class="card narrow" autocomplete="off" novalidate>
+      <p class="kicker">Configuración inicial</p>
+      <h2>Definí el PIN de administración</h2>
+      <p class="muted">Con este PIN se entra al panel de organización. Usá entre 4 y 8 números y anotalo: no se puede recuperar.</p>
+      <label class="field"><span>PIN</span><input name="pin" type="password" inputmode="numeric" maxlength="8" autocomplete="new-password"></label>
+      <label class="field"><span>Repetí el PIN</span><input name="pin2" type="password" inputmode="numeric" maxlength="8" autocomplete="new-password"></label>
+      <p class="form-error" role="alert"></p>
+      <button class="btn primary wide" type="submit">Guardar PIN</button>
+      <p class="muted small">¿Venís de otra tablet con un respaldo? <button type="button" class="link" data-action="restore">Restaurar respaldo</button></p>
+    </form>
+  </section>
+
+  <section id="screen-stage" class="screen stage" hidden>
+    <div class="wheel-zone">
+      <div class="wheel-wrap">
+        <div class="wheel-glow" aria-hidden="true"></div>
+        <canvas id="wheel" class="wheel"></canvas>
+        <div class="pointer" aria-hidden="true"></div>
+        <button id="hub" class="hub" type="button" disabled><span>Girar</span></button>
+      </div>
+    </div>
+    <aside id="side" class="side"></aside>
+  </section>
+
+  <section id="screen-winners" class="screen center" hidden></section>
+</main>
+
+<div id="overlay" class="overlay" hidden><div class="sheet" id="overlayCard"></div></div>
+<div id="admin" class="admin" hidden></div>
+<div id="dialog" class="overlay dialog-layer" hidden><div class="sheet dialog" id="dialogCard" role="dialog" aria-modal="true"></div></div>
+<canvas id="confetti" class="confetti" hidden></canvas>
+<input id="restoreFile" type="file" accept=".json,application/json" hidden>
+</body>
+</html>

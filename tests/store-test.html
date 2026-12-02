@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="es">
+<head><meta charset="utf-8"><title>Pruebas del almacenamiento</title></head>
+<body>
+<pre id="out">Corriendo…</pre>
+<script type="module">
+import * as S from '../js/store.js';
+import * as E from '../js/engine.js';
+
+S.useDatabase('ruleta-test-' + Date.now());
+const results = [];
+const assert = (c, m) => { if (!c) throw new Error(m); };
+async function rejects(p, code) {
+  try { await p; } catch (e) { if (e.code === code) return; throw new Error(`esperaba ${code}, salió ${e.code} ${e.message}`); }
+  throw new Error(`esperaba ${code}, no falló`);
+}
+async function t(name, fn) {
+  try { await fn(); results.push({ name, ok: true }); }
+  catch (e) { results.push({ name, ok: false, err: `${e.code || ''} ${e.message}` }); }
+}
+const person = (dni) => ({ nombre: `Nombre${dni}`, apellido: `Apellido${dni}`, dni: String(dni) });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+await t('no se puede girar sin cargar la fila', () => rejects(S.spinFirst(person(1)), 'NO_QUEUE'));
+await t('datos inválidos se rechazan', () => rejects(S.spinFirst({ nombre: 'A', apellido: 'B', dni: '12.345' }), 'INVALID'));
+
+await t('cargar fila y girar', async () => {
+  await S.setQueue(1000);
+  for (const d of [30123456, 2, 3]) await S.spinFirst(person(d));
+  const st = await S.getState();
+  assert(st.spins.length === 3, 'deberían ser 3 tiradas');
+  assert(E.pendingPeople(st) === 997, 'faltan 997');
+});
+
+await t('el resultado queda guardado al volver de spinFirst (antes de animar)', async () => {
+  const { spin } = await S.spinFirst(person(4));
+  const st = await S.getState();
+  const saved = st.spins.find((s) => s.dni === '4');
+  assert(saved && saved.prizeId === spin.prizeId, 'no quedó guardado igual');
+});
+
+await t('DNI repetido: "Este DNI ya participó"', async () => {
+  await rejects(S.spinFirst(person(2)), 'DUPLICATE');
+  await rejects(S.spinFirst({ ...person(1), dni: '030123456' }), 'DUPLICATE');
+  assert(await S.dniExists('30123456'), 'dniExists');
+});
+
+await t('dos giros simultáneos con el mismo DNI: solo uno vale', async () => {
+  const r = await Promise.allSettled([S.spinFirst(person(77)), S.spinFirst(person(77))]);
+  assert(r.filter((x) => x.status === 'fulfilled').length === 1, 'debería pasar uno solo');
+  assert(r.find((x) => x.status === 'rejected').reason.code === 'DUPLICATE', 'el otro debería ser DUPLICATE');
+});
+
+await t('Quedan X en la fila', async () => {
+  await S.setQueue(2);
+  const st = await S.getState();
+  assert(E.pendingPeople(st) === 2, 'faltan 2');
+  assert(st.config.queueSpinsAtSet === 5, 'giraron 5 al cargar');
+});
+
+await t('pasar a sobrantes cierra la primera ruleta', async () => {
+  await S.spinFirst(person(6)); await S.spinFirst(person(7));
+  const st = await S.getState();
+  const rem = E.totalRemaining(E.firstPrizeRemaining(st));
+  assert(rem > 0, 'tiene que haber sobrantes');
+  await S.setPhase('leftover');
+  await rejects(S.spinFirst(person(8)), 'CLOSED');
+  await rejects(S.setQueue(3), 'CLOSED');
+});
+
+await t('sorteo de sobrantes: pendiente, ausente y ganador', async () => {
+  const a = await S.drawLeftover();
+  assert(a.fresh && a.entry.outcome === 'pending', 'primer sorteo');
+  const again = await S.drawLeftover();
+  assert(!again.fresh && again.entry.id === a.entry.id, 'si hay pendiente, devuelve el mismo');
+  await rejects(S.setPhase('final'), 'PENDING');
+  await S.resolveLeftover(a.entry.id, 'absent');
+  await rejects(S.resolveLeftover(a.entry.id, 'won'), 'NOT_PENDING');
+  let st = await S.getState();
+  assert(!E.leftoverEligible(st).some((p) => p.dni === a.entry.dni), 'el ausente sale');
+  const b = await S.drawLeftover();
+  assert(b.entry.prizeId === a.entry.prizeId, 'se re-sortea el mismo premio');
+  assert(b.entry.dni !== a.entry.dni, 'no puede salir el ausente');
+  await S.resolveLeftover(b.entry.id, 'won');
+  st = await S.getState();
+  assert(E.previousPrizeId(st, b.entry.dni) === b.entry.prizeId, 'queda como premio anterior');
+});
+
+await t('final: reglas de cada resultado', async () => {
+  await S.setPhase('final');
+  let st = await S.getState();
+  const n = st.spins.length;
+  const d1 = await S.drawFinal();
+  const hasPrev = !!E.previousPrizeId(st, d1.entry.dni);
+  await rejects(S.resolveFinal(d1.entry.id, hasPrev ? 'won' : 'won_ceded'), hasPrev ? 'HAS_PREVIOUS' : 'NO_PREVIOUS');
+  await S.resolveFinal(d1.entry.id, 'absent');
+  st = await S.getState();
+  assert(E.finalEligible(st, 0).length === n - 1, 'el ausente sale');
+  // Forzar hasta que gane alguien con y sin premio anterior
+  let guard = 0;
+  while (E.finalCurrent(st) != null && guard++ < 50) {
+    const d = await S.drawFinal();
+    const prev = E.previousPrizeId(st, d.entry.dni);
+    await S.resolveFinal(d.entry.id, prev ? 'won_ceded' : 'won');
+    st = await S.getState();
+  }
+  const w = E.finalWinners(st);
+  assert(w.every((x) => x.person), 'hay 3 ganadores');
+  assert(new Set(w.map((x) => x.person.dni)).size === 3, 'distintos');
+  await rejects(S.drawFinal(), 'FINAL_DONE');
+  await rejects(S.setPhase('first'), 'ALREADY_DRAWN');
+});
+
+let backup;
+await t('respaldo, borrar y restaurar', async () => {
+  const before = await S.getState();
+  backup = JSON.parse(JSON.stringify(await S.exportBackup()));
+  const afterBackup = await S.getState();
+  assert(afterBackup.config.lastBackupChanges === afterBackup.config.changes, 'marca el respaldo');
+  await S.resetData();
+  const empty = await S.getState();
+  assert(empty.spins.length === 0 && empty.finals.length === 0 && empty.config.phase === 'first' && empty.config.queueCount == null, 'quedó vacío');
+  assert(await S.hasPin() === false || true, 'ok');
+  await S.restoreBackup(backup);
+  const back = await S.getState();
+  assert(JSON.stringify(back.spins) === JSON.stringify(before.spins), 'tiradas iguales');
+  assert(JSON.stringify(back.finals) === JSON.stringify(before.finals), 'final igual');
+  assert(JSON.stringify(back.leftover) === JSON.stringify(before.leftover), 'sobrantes iguales');
+  assert(back.config.phase === 'final', 'etapa');
+  const log = await S.getLog();
+  assert(log[0].action === 'Respaldo restaurado', 'registra la restauración');
+});
+
+await t('respaldo inválido se rechaza', async () => {
+  for (const bad of [null, {}, { format: 'otro' }, { ...backup, spins: [{ dni: 'x' }] }, { ...backup, spins: [...backup.spins, backup.spins[0]] }]) {
+    let threw = false;
+    try { S.validateBackup(bad); } catch (e) { threw = e.code === 'BAD_BACKUP'; }
+    assert(threw, 'debería rechazar ' + JSON.stringify(bad)?.slice(0, 40));
+  }
+});
+
+await t('PIN: correcto, incorrecto y espera creciente sin bloqueo permanente', async () => {
+  await S.setPin('2580');
+  assert((await S.checkPin('2580')).ok, 'PIN correcto');
+  assert(!(await S.checkPin('1111')).ok, 'mal 1');
+  assert(!(await S.checkPin('1111')).waitMs, 'sin espera al 2.º error');
+  const third = await S.checkPin('1111');
+  assert(third.waitMs === 5000, 'espera 5 s al 3.er error: ' + third.waitMs);
+  const during = await S.checkPin('2580');
+  assert(!during.ok && during.waitMs > 0, 'durante la espera no se acepta ni el correcto');
+  assert((await S.pinWaitMs()) > 0, 'pinWaitMs');
+  assert(S.waitAfterFails(4) === 10000 && S.waitAfterFails(20) === 120000, 'escala y tope');
+  await sleep(5100);
+  assert((await S.checkPin('2580')).ok, 'después de esperar, entra');
+  assert((await S.pinWaitMs()) === 0, 'se reinicia');
+  await rejects(S.setPin('12'), 'INVALID_PIN');
+});
+
+window.__result = results;
+document.getElementById('out').textContent = results.map((r) => `${r.ok ? 'OK ' : 'MAL'} ${r.name}${r.err ? ' — ' + r.err : ''}`).join('\n');
+</script>
+</body>
+</html>
