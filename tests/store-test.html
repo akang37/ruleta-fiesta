@@ -89,7 +89,10 @@ await t('sorteo de sobrantes: pendiente, ausente y ganador', async () => {
 await t('final: reglas de cada resultado', async () => {
   await S.setPhase('final');
   let st = await S.getState();
-  const n = st.spins.length;
+  const absentInLeftover = st.leftover.find((l) => l.outcome === 'absent').dni;
+  assert(!E.finalEligible(st, 0).some((p) => p.dni === absentInLeftover), 'quien no estaba en sobrantes no entra a la final');
+  const n = E.finalEligible(st, 0).length;
+  assert(n === st.spins.length - 1, 'participan todos menos el ausente de sobrantes');
   const d1 = await S.drawFinal();
   const hasPrev = !!E.previousPrizeId(st, d1.entry.dni);
   await rejects(S.resolveFinal(d1.entry.id, hasPrev ? 'won' : 'won_ceded'), hasPrev ? 'HAS_PREVIOUS' : 'NO_PREVIOUS');

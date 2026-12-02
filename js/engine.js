@@ -196,10 +196,11 @@ export function finalPending(state) {
 /**
  * Quiénes entran en el giro del premio `idx`: todos los que giraron en la primera ruleta,
  * menos quien ya ganó un premio mayor, quien no estaba cuando salió su nombre
- * y quien prefirió su premio anterior a este mismo premio.
+ * (en la final o en el sorteo de sobrantes) y quien prefirió su premio anterior
+ * a este mismo premio.
  */
 export function finalEligible(state, idx) {
-  const out = new Set();
+  const out = new Set(state.leftover.filter((l) => l.outcome === 'absent').map((l) => l.dni));
   for (const f of state.finals) {
     if (!f.dni) continue;
     if (f.outcome === 'won' || f.outcome === 'won_ceded' || f.outcome === 'absent') out.add(f.dni);

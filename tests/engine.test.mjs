@@ -273,6 +273,13 @@ test('final: quien no está queda afuera del resto de la final', () => {
   assert.deepEqual(E.finalEligible(st, 1).map((s) => s.dni), ['3']);
 });
 
+test('final: quien no estaba en el sorteo de sobrantes tampoco participa de la final', () => {
+  const st = stateWithSpins([['1', null], ['2', null], ['3', 'samsung']]);
+  st.leftover.push({ id: 1, prizeId: 'secador', dni: '1', outcome: 'absent', ts: 10 });
+  st.leftover.push({ id: 2, prizeId: 'secador', dni: '2', outcome: 'won', ts: 11 });
+  assert.deepEqual(E.finalEligible(st, 0).map((s) => s.dni), ['2', '3']);
+});
+
 test('final: quien prefiere su premio anterior sigue para los premios siguientes', () => {
   const st = stateWithSpins([['1', 'samsung'], ['2', null], ['3', null]]);
   st.finals.push({ id: 1, prizeIdx: 0, dni: '1', outcome: 'declined', ts: 10 });

@@ -50,7 +50,6 @@ const errorText = (e) => (e && e.code === 'BAD_BACKUP' ? e.message : (e && ERROR
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
-const lastDigits = (dni) => dni.slice(-3);
 
 const el = {
   title: $('#title'),
@@ -452,7 +451,7 @@ function renderOverlay() {
       const person = state.spins.find((s) => s.dni === p.dni);
       return showOverlay(`<p class="kicker">Premio sobrante · ${esc(E.firstPrizeName(p.prizeId))}</p>
         <p class="prize-name">${esc(E.fullName(person))}</p>
-        <p class="who">DNI terminado en ${esc(lastDigits(p.dni))}</p>
+        <p class="who">DNI ${esc(p.dni)}</p>
         <div class="btn-col">
           <button class="btn primary" type="button" data-action="lo-won">Está: se lleva el premio</button>
           <button class="btn" type="button" data-action="lo-absent">No está</button>
@@ -473,7 +472,7 @@ function renderOverlay() {
            <button class="btn" type="button" data-action="fi-absent">No está</button>`;
       return showOverlay(`<p class="kicker">Premio mayor · ${esc(prize)}</p>
         <p class="prize-name">${esc(E.fullName(person))}</p>
-        <p class="who">DNI terminado en ${esc(lastDigits(p.dni))}</p>
+        <p class="who">DNI ${esc(p.dni)}</p>
         ${prev ? `<p class="note">Ya ganó <b>${esc(E.firstPrizeName(prev))}</b>. Elige con qué premio se queda: si se queda con el mayor, el anterior lo regala a quien quiera.</p>` : ''}
         <div class="btn-col">${buttons}</div>`);
     }
@@ -504,7 +503,7 @@ async function decideLeftover(outcome) {
   const ok = await confirmDialog(
     outcome === 'won'
       ? { title: 'Confirmar ganador', html: `<b>${name}</b> está presente y se lleva <b>${prize}</b>.` }
-      : { title: 'Confirmar que no está', html: `<b>${name}</b> queda afuera del sorteo de sobrantes y se vuelve a girar por <b>${prize}</b>.` },
+      : { title: 'Confirmar que no está', html: `<b>${name}</b> queda afuera del sorteo de sobrantes y también de la final. Se vuelve a girar por <b>${prize}</b>.` },
   );
   if (!ok) return;
   ui.busy = true;
@@ -514,7 +513,7 @@ async function decideLeftover(outcome) {
       ui.overlay = { type: 'celebrate', kicker: '¡Felicitaciones!', name: E.fullName(state.spins.find((s) => s.dni === p.dni)), prize: E.firstPrizeName(p.prizeId), button: 'Seguir' };
       sound.fanfare();
       confetti(el.confetti);
-    } else ui.notice = `${name} no estaba. Se vuelve a girar por este premio.`;
+    } else ui.notice = `${name} no estaba y queda afuera de los sobrantes y de la final. Se vuelve a girar por este premio.`;
   } catch (e) {
     await alertDialog('No se pudo guardar', errorText(e));
   } finally {
