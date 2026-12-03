@@ -1,4 +1,4 @@
-// Pruebas del motor de sorteo. Correr con: node --test tests/
+// Pruebas del motor de sorteo. Correr con: npm test
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as E from '../js/engine.js';
@@ -10,14 +10,13 @@ function emptyState(queueCount = null) {
     config: { phase: 'first', queueCount, queueSpinsAtSet: 0 },
     spins: [],
     leftover: [],
-    finals: [],
   };
 }
 
 let tsCounter = 1;
 function spin(state, dni, rng) {
   const prizeId = E.drawFromBowl(E.firstBowl(state), rng);
-  state.spins.push({ dni: String(dni), nombre: `N${dni}`, apellido: `A${dni}`, prizeId, ts: tsCounter++ });
+  state.spins.push({ dni: String(dni), prizeId, ts: tsCounter++ });
   return prizeId;
 }
 function setQueue(state, n) {
@@ -28,10 +27,14 @@ function setQueue(state, n) {
 // Desvío máximo tolerado para una proporción estimada con `runs` muestras (5 sigmas).
 const tol = (p, runs) => 5 * Math.sqrt((p * (1 - p)) / runs);
 
-test('hay 30 premios en la primera ruleta y 3 en la final', () => {
+test('hay 30 premios', () => {
   assert.equal(TOTAL_UNITS, 30);
-  assert.equal(E.FINAL_PRIZES.length, 3);
-  assert.deepEqual(E.FINAL_PRIZES.map((p) => p.name), ['Depiladora IPL Philips', 'Depiladora Eléctrica Philips', 'Nivel Láser Bosch']);
+});
+
+test('ya no existe la ruleta final', () => {
+  assert.equal(E.FINAL_PRIZES, undefined);
+  assert.equal(E.finalEligible, undefined);
+  assert.deepEqual([...E.PHASES], ['first', 'leftover', 'done']);
 });
 
 test('el mensaje sin premio lleva tres puntos', () => {
@@ -73,19 +76,18 @@ test('sin cantidad de fila cargada no hay papelitos sin premio', () => {
   assert.equal(b.blanks, 0);
 });
 
-test('bowl inicial con 60 personas: 30 premios y 30 sin premio', () => {
-  const b = E.firstBowl(emptyState(60));
+test('bowl inicial con 50 personas: 30 premios y 20 sin premio', () => {
+  const b = E.firstBowl(emptyState(50));
   assert.equal(b.prizeTickets, 30);
-  assert.equal(b.blanks, 30);
-  assert.equal(b.total, 60);
+  assert.equal(b.blanks, 20);
+  assert.equal(b.total, 50);
 });
 
 test('si giran exactamente los contados, salen los 30 premios y ninguno sobra', () => {
   for (let run = 0; run < 300; run++) {
-    const st = emptyState(60);
-    for (let i = 0; i < 60; i++) spin(st, i + 1);
-    const rem = E.firstPrizeRemaining(st);
-    assert.equal(E.totalRemaining(rem), 0);
+    const st = emptyState(50);
+    for (let i = 0; i < 50; i++) spin(st, i + 1);
+    assert.equal(E.totalRemaining(E.firstPrizeRemaining(st)), 0);
     for (const p of E.FIRST_PRIZES) assert.equal(st.spins.filter((s) => s.prizeId === p.id).length, p.units);
   }
 });
@@ -114,7 +116,6 @@ test('es justo: la chance de cada premio no depende del lugar en la fila (simula
 
 test('es aleatorio: cada reparto tiene la misma probabilidad (caso chico exhaustivo)', () => {
   // 3 personas, premios A(1) y B(1) => repartos posibles: 3!/(1!1!1!) = 6, cada uno 1/6.
-  // Se usa un bowl equivalente construido a mano sobre la misma función drawFromBowl.
   const runs = 60000, seen = {};
   for (let r = 0; r < runs; r++) {
     const rem = { A: 1, B: 1 };
@@ -157,12 +158,11 @@ test('"Quedan X en la fila" reparte los premios que quedan entre esas X personas
   for (let r = 0; r < 500; r++) {
     const st = emptyState(60);
     for (let i = 0; i < 20; i++) spin(st, i + 1);
-    setQueue(st, 10); // la fila se achicó: quedan 10
+    setQueue(st, 10);
     assert.equal(E.pendingPeople(st), 10);
     const before = E.totalRemaining(E.firstPrizeRemaining(st));
     for (let i = 20; i < 30; i++) spin(st, i + 1);
     const after = E.totalRemaining(E.firstPrizeRemaining(st));
-    // Si quedaban 10 o menos premios, salen todos. Si quedaban más, los 10 ganan algo.
     if (before <= 10) assert.equal(after, 0);
     else assert.equal(before - after, 10);
   }
@@ -181,7 +181,7 @@ test('"Quedan X en la fila" también sirve para sumar gente', () => {
 
 test('un premio agotado desaparece del bowl', () => {
   const st = emptyState(60);
-  st.spins.push({ dni: '1', nombre: 'a', apellido: 'b', prizeId: 'secador', ts: 1 });
+  st.spins.push({ dni: '1', prizeId: 'secador', ts: 1 });
   const b = E.firstBowl(st);
   assert.ok(!b.entries.some((e) => e.prizeId === 'secador'));
   for (let i = 0; i < 2000; i++) assert.notEqual(E.drawFromBowl(b), 'secador');
@@ -189,8 +189,7 @@ test('un premio agotado desaparece del bowl', () => {
 
 test('los sectores de la ruleta son proporcionales a los papelitos', () => {
   const st = emptyState(60);
-  const bowl = E.firstBowl(st);
-  const segs = E.layoutSegments(E.firstWheelItems(bowl));
+  const segs = E.layoutSegments(E.firstWheelItems(E.firstBowl(st)));
   const angle = (pred) => segs.filter(pred).reduce((a, s) => a + (s.end - s.start), 0);
   assert.ok(Math.abs(angle((s) => s.prizeId === 'samsung') - 360 * 12 / 60) < 1e-9);
   assert.ok(Math.abs(angle((s) => s.prizeId === 'secador') - 360 * 1 / 60) < 1e-9);
@@ -207,29 +206,28 @@ test('la rueda frena siempre en el sector del resultado ya decidido', () => {
     const idx = E.segmentIndexForPrize(segs, prize);
     assert.ok(idx >= 0);
     rotation = E.targetRotation(rotation, segs[idx], 0.12 + Math.random() * 0.76, 6);
-    const landed = segs[E.segmentAt(segs, E.pointerLocalAngle(rotation))];
-    assert.equal(landed.prizeId, prize);
+    assert.equal(segs[E.segmentAt(segs, E.pointerLocalAngle(rotation))].prizeId, prize);
   }
-  // Nombres con sectores iguales
-  const names = E.layoutSegments(Array.from({ length: 137 }, (_, i) => ({ key: i, weight: 1 })));
+  // DNIs con sectores iguales
+  const dnis = E.layoutSegments(Array.from({ length: 137 }, (_, i) => ({ key: i, weight: 1 })));
   for (let i = 0; i < 3000; i++) {
-    const idx = E.randomInt(names.length);
-    rotation = E.targetRotation(rotation, names[idx], 0.12 + Math.random() * 0.76, 7);
-    assert.equal(E.segmentAt(names, E.pointerLocalAngle(rotation)), idx);
+    const idx = E.randomInt(dnis.length);
+    rotation = E.targetRotation(rotation, dnis[idx], 0.12 + Math.random() * 0.76, 7);
+    assert.equal(E.segmentAt(dnis, E.pointerLocalAngle(rotation)), idx);
   }
 });
 
 // ---------------------------------------------------------------------------
-// Sobrantes y final
+// Premios sobrantes
 // ---------------------------------------------------------------------------
 
 function stateWithSpins(list) {
   const st = emptyState(list.length);
-  list.forEach(([dni, prizeId], i) => st.spins.push({ dni, nombre: `N${dni}`, apellido: `A${dni}`, prizeId, ts: i + 1 }));
+  list.forEach(([dni, prizeId], i) => st.spins.push({ dni, prizeId, ts: i + 1 }));
   return st;
 }
 
-test('sobrantes: participan solo quienes giraron y no ganaron', () => {
+test('sobrantes: participan solo los DNI que giraron y no ganaron', () => {
   const st = stateWithSpins([['1', 'samsung'], ['2', null], ['3', null], ['4', 'skf'], ['5', null]]);
   assert.deepEqual(E.leftoverEligible(st).map((s) => s.dni), ['2', '3', '5']);
   st.leftover.push({ id: 1, prizeId: 'secador', dni: '3', outcome: 'won', ts: 10 });
@@ -251,95 +249,35 @@ test('sobrantes: estado y orden de los premios que quedan', () => {
   assert.equal(E.leftoverStatus(st).done, true); // no queda gente sin premio
 });
 
-test('final: participan todos los que giraron, hayan ganado o no', () => {
-  const st = stateWithSpins([['1', 'samsung'], ['2', null], ['3', 'skf']]);
-  assert.deepEqual(E.finalEligible(st, 0).map((s) => s.dni), ['1', '2', '3']);
-  assert.equal(E.finalCurrent(st), 0);
-});
-
-test('final: quien gana un premio mayor sale del sorteo', () => {
-  const st = stateWithSpins([['1', null], ['2', null], ['3', null]]);
-  st.finals.push({ id: 1, prizeIdx: 0, dni: '2', outcome: 'won', ts: 10 });
-  assert.equal(E.finalCurrent(st), 1);
-  assert.deepEqual(E.finalEligible(st, 1).map((s) => s.dni), ['1', '3']);
-});
-
-test('final: quien no está queda afuera del resto de la final', () => {
-  const st = stateWithSpins([['1', null], ['2', null], ['3', null]]);
-  st.finals.push({ id: 1, prizeIdx: 0, dni: '1', outcome: 'absent', ts: 10 });
-  assert.equal(E.finalCurrent(st), 0); // se vuelve a girar el mismo premio
-  assert.deepEqual(E.finalEligible(st, 0).map((s) => s.dni), ['2', '3']);
-  st.finals.push({ id: 2, prizeIdx: 0, dni: '2', outcome: 'won', ts: 11 });
-  assert.deepEqual(E.finalEligible(st, 1).map((s) => s.dni), ['3']);
-});
-
-test('final: quien no estaba en el sorteo de sobrantes tampoco participa de la final', () => {
-  const st = stateWithSpins([['1', null], ['2', null], ['3', 'samsung']]);
-  st.leftover.push({ id: 1, prizeId: 'secador', dni: '1', outcome: 'absent', ts: 10 });
-  st.leftover.push({ id: 2, prizeId: 'secador', dni: '2', outcome: 'won', ts: 11 });
-  assert.deepEqual(E.finalEligible(st, 0).map((s) => s.dni), ['2', '3']);
-});
-
-test('final: quien prefiere su premio anterior sigue para los premios siguientes', () => {
-  const st = stateWithSpins([['1', 'samsung'], ['2', null], ['3', null]]);
-  st.finals.push({ id: 1, prizeIdx: 0, dni: '1', outcome: 'declined', ts: 10 });
-  assert.deepEqual(E.finalEligible(st, 0).map((s) => s.dni), ['2', '3']);
-  st.finals.push({ id: 2, prizeIdx: 0, dni: '3', outcome: 'won', ts: 11 });
-  assert.deepEqual(E.finalEligible(st, 1).map((s) => s.dni), ['1', '2']);
-});
-
-test('final: quien se queda con el grande y cede el anterior, sale del sorteo', () => {
-  const st = stateWithSpins([['1', 'samsung'], ['2', null]]);
-  st.finals.push({ id: 1, prizeIdx: 0, dni: '1', outcome: 'won_ceded', ts: 10 });
-  assert.equal(E.finalCurrent(st), 1);
-  assert.deepEqual(E.finalEligible(st, 1).map((s) => s.dni), ['2']);
-  const csv = E.buildResultsCsv(st);
-  assert.match(csv, /Primera ruleta;Premio Samsung;N1;A1;1;Ganó \(lo cedió en la final\)/);
-  assert.match(csv, /Final;Depiladora IPL Philips;N1;A1;1;Ganó \(cedió su premio anterior\)/);
-});
-
-test('final: el premio de los sobrantes cuenta como premio anterior', () => {
-  const st = stateWithSpins([['1', null], ['2', null]]);
-  st.leftover.push({ id: 1, prizeId: 'secador', dni: '2', outcome: 'won', ts: 5 });
-  assert.equal(E.previousPrizeId(st, '2'), 'secador');
-  assert.equal(E.previousPrizeId(st, '1'), null);
-});
-
-test('final: hay 3 ganadores distintos y el sorteo es uniforme (simulación)', () => {
-  const people = Array.from({ length: 8 }, (_, i) => [String(i + 1), i % 2 ? 'samsung' : null]);
-  const runs = 16000, firstCounts = {};
-  for (let r = 0; r < runs; r++) {
-    const st = stateWithSpins(people);
-    let id = 1;
-    while (E.finalCurrent(st) != null) {
-      const idx = E.finalCurrent(st);
-      const p = E.pickUniform(E.finalEligible(st, idx));
-      if (idx === 0) firstCounts[p.dni] = (firstCounts[p.dni] || 0) + 1;
-      st.finals.push({ id: id++, prizeIdx: idx, dni: p.dni, outcome: 'won', ts: id });
-    }
-    const winners = E.finalWinners(st).map((w) => w.person.dni);
-    assert.equal(new Set(winners).size, 3);
-  }
-  for (let i = 1; i <= 8; i++) {
-    const got = (firstCounts[String(i)] || 0) / runs;
-    assert.ok(Math.abs(got - 1 / 8) < tol(1 / 8, runs), `persona ${i}: ${got}`);
-  }
-});
-
-test('final: premio sin participantes queda sin asignar y se pasa al siguiente', () => {
+test('sobrantes: con un sorteo pendiente no está terminado', () => {
   const st = stateWithSpins([['1', null]]);
-  st.finals.push({ id: 1, prizeIdx: 0, dni: '1', outcome: 'won', ts: 2 });
-  assert.equal(E.finalEligible(st, 1).length, 0);
-  st.finals.push({ id: 2, prizeIdx: 1, dni: null, outcome: 'unassigned', ts: 3 });
-  assert.equal(E.finalCurrent(st), 2);
+  st.leftover.push({ id: 1, prizeId: 'samsung', dni: '1', outcome: 'pending', ts: 3 });
+  const s = E.leftoverStatus(st);
+  assert.equal(s.done, false);
+  assert.equal(s.pending.dni, '1');
+  assert.equal(s.nextPrizeId, 'samsung');
 });
 
-test('CSV: separador punto y coma, comillas y protección contra fórmulas', () => {
-  assert.equal(E.csvCell('Ana; María'), '"Ana; María"');
+test('sobrantes: sorteo uniforme entre los elegibles (simulación)', () => {
+  const st = stateWithSpins([['1', null], ['2', null], ['3', 'skf'], ['4', null], ['5', null]]);
+  const runs = 20000, counts = {};
+  for (let r = 0; r < runs; r++) {
+    const p = E.pickUniform(E.leftoverEligible(st));
+    counts[p.dni] = (counts[p.dni] || 0) + 1;
+  }
+  assert.equal(counts['3'], undefined); // quien ganó en la ruleta no entra
+  for (const d of ['1', '2', '4', '5']) assert.ok(Math.abs(counts[d] / runs - 0.25) < tol(0.25, runs), `${d}: ${counts[d] / runs}`);
+});
+
+test('CSV: solo DNI, separador punto y coma y protección contra fórmulas', () => {
+  assert.equal(E.csvCell('a;b'), '"a;b"');
   assert.equal(E.csvCell('dice "hola"'), '"dice ""hola"""');
   assert.equal(E.csvCell('=1+1'), "'=1+1");
-  const st = stateWithSpins([['1', null]]);
+  const st = stateWithSpins([['1', null], ['2', 'samsung']]);
+  st.leftover.push({ id: 1, prizeId: 'secador', dni: '1', outcome: 'won', ts: 9 });
   const csv = E.buildResultsCsv(st);
-  assert.ok(csv.startsWith('﻿Etapa;Premio;Nombre;Apellido;DNI;Resultado;Fecha y hora'));
-  assert.match(csv, /Primera ruleta;;N1;A1;1;Sin premio;/);
+  assert.ok(csv.startsWith('﻿Etapa;Premio;DNI;Resultado;Fecha y hora\r\n'));
+  assert.match(csv, /\r\nRuleta;;1;Sin premio;/);
+  assert.match(csv, /\r\nRuleta;Premio Samsung;2;Ganó;/);
+  assert.match(csv, /\r\nPremios sobrantes;Secador Philips;1;Ganó;/);
 });

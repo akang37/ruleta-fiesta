@@ -13,17 +13,11 @@ export const FIRST_PRIZES = Object.freeze([
   { id: 'recortador', name: 'Recortador de precisión Philips', units: 1 },
 ].map(Object.freeze));
 
-export const FINAL_PRIZES = Object.freeze([
-  { id: 'ipl', name: 'Depiladora IPL Philips' },
-  { id: 'electrica', name: 'Depiladora Eléctrica Philips' },
-  { id: 'bosch', name: 'Nivel Láser Bosch' },
-].map(Object.freeze));
-
 export const NO_PRIZE_TEXT = 'Uy, eso estuvo cerquita...';
 export const NO_PRIZE_LABEL = 'Sin premio';
 
-// Resultados posibles de un giro de la final.
-export const FINAL_OUTCOMES = Object.freeze(['pending', 'won', 'won_ceded', 'absent', 'declined', 'unassigned']);
+// Etapas: la ruleta, el sorteo de premios sobrantes y la ruleta cerrada.
+export const PHASES = Object.freeze(['first', 'leftover', 'done']);
 export const LEFTOVER_OUTCOMES = Object.freeze(['pending', 'won', 'absent']);
 
 const FIRST_BY_ID = new Map(FIRST_PRIZES.map((p) => [p.id, p]));
@@ -72,34 +66,18 @@ export function normalizeDni(raw) {
   return s.replace(/^0+/, '');
 }
 
-export function normalizeName(raw) {
-  const s = String(raw ?? '').replace(/\s+/g, ' ').trim();
-  return s.slice(0, 60);
-}
-
-export function fullName(p) {
-  return p ? `${p.nombre} ${p.apellido}`.trim() : '';
-}
-
-/** Nombre corto para la ruleta de nombres: "Ana P." */
-export function shortName(p) {
-  const ap = (p.apellido || '').trim();
-  return ap ? `${p.nombre} ${ap[0].toUpperCase()}.` : p.nombre;
-}
-
 const byTs = (a, b) => a.ts - b.ts || (a.dni < b.dni ? -1 : a.dni > b.dni ? 1 : 0);
 
 // ---------------------------------------------------------------------------
-// Primera ruleta: el bowl de papelitos
+// La ruleta: el bowl de papelitos
 // ---------------------------------------------------------------------------
 // state = {
-//   config: { phase, queueCount, queueSpinsAtSet, ... },
-//   spins:    [{ dni, nombre, apellido, prizeId|null, ts }],
+//   config:   { phase, queueCount, queueSpinsAtSet, ... },
+//   spins:    [{ dni, prizeId|null, ts }],
 //   leftover: [{ id, prizeId, dni, outcome, ts }],
-//   finals:   [{ id, prizeIdx, dni|null, outcome, ts }],
 // }
 
-/** Unidades que quedan de cada premio de la primera ruleta. */
+/** Unidades que quedan de cada premio. */
 export function firstPrizeRemaining(state) {
   const rem = {};
   for (const p of FIRST_PRIZES) rem[p.id] = p.units;
@@ -147,17 +125,10 @@ export function drawFromBowl(bowl, rng = cryptoUint32) {
 }
 
 // ---------------------------------------------------------------------------
-// Premios sobrantes: sorteo con nombres entre quienes giraron y no ganaron
+// Premios sobrantes: sorteo por DNI entre quienes giraron y no ganaron
 // ---------------------------------------------------------------------------
 
-/** Premio de la primera etapa que tiene esta persona (de la ruleta o de los sobrantes), o null. */
-export function previousPrizeId(state, dni) {
-  const s = state.spins.find((x) => x.dni === dni);
-  if (s && s.prizeId) return s.prizeId;
-  const l = state.leftover.find((x) => x.dni === dni && x.outcome === 'won');
-  return l ? l.prizeId : null;
-}
-
+/** Quiénes entran: giraron y no ganaron, sin quienes ya ganaron un sobrante ni quienes no estaban. */
 export function leftoverEligible(state) {
   const out = new Set(state.leftover.filter((l) => l.outcome === 'won' || l.outcome === 'absent').map((l) => l.dni));
   return state.spins.filter((s) => !s.prizeId && !out.has(s.dni)).sort(byTs);
@@ -173,49 +144,6 @@ export function leftoverStatus(state) {
   const awarded = state.leftover.filter((l) => l.outcome === 'won').length;
   const done = !pending && (units.length === 0 || eligible.length === 0);
   return { pending, units, eligible, nextPrizeId, awarded, done };
-}
-
-// ---------------------------------------------------------------------------
-// Ruleta final
-// ---------------------------------------------------------------------------
-
-const RESOLVED = new Set(['won', 'won_ceded', 'unassigned']);
-
-/** Índice del premio mayor que se está sorteando, o null si ya se sortearon los 3. */
-export function finalCurrent(state) {
-  for (let i = 0; i < FINAL_PRIZES.length; i++) {
-    if (!state.finals.some((f) => f.prizeIdx === i && RESOLVED.has(f.outcome))) return i;
-  }
-  return null;
-}
-
-export function finalPending(state) {
-  return state.finals.find((f) => f.outcome === 'pending') || null;
-}
-
-/**
- * Quiénes entran en el giro del premio `idx`: todos los que giraron en la primera ruleta,
- * menos quien ya ganó un premio mayor, quien no estaba cuando salió su nombre
- * (en la final o en el sorteo de sobrantes) y quien prefirió su premio anterior
- * a este mismo premio.
- */
-export function finalEligible(state, idx) {
-  const out = new Set(state.leftover.filter((l) => l.outcome === 'absent').map((l) => l.dni));
-  for (const f of state.finals) {
-    if (!f.dni) continue;
-    if (f.outcome === 'won' || f.outcome === 'won_ceded' || f.outcome === 'absent') out.add(f.dni);
-    if (f.outcome === 'declined' && f.prizeIdx === idx) out.add(f.dni);
-  }
-  return state.spins.filter((s) => !out.has(s.dni)).sort(byTs);
-}
-
-export function finalWinners(state) {
-  return FINAL_PRIZES.map((prize, idx) => {
-    const f = state.finals.find((x) => x.prizeIdx === idx && RESOLVED.has(x.outcome));
-    if (!f) return { prize, idx, status: 'pending', person: null };
-    if (f.outcome === 'unassigned') return { prize, idx, status: 'unassigned', person: null };
-    return { prize, idx, status: f.outcome, person: state.spins.find((s) => s.dni === f.dni) || null };
-  });
 }
 
 /** Elige uno de la lista con la misma probabilidad para todos. */
@@ -245,7 +173,7 @@ export function layoutSegments(items) {
 }
 
 /**
- * Sectores de la primera ruleta. Cada premio ocupa un arco proporcional a sus papelitos.
+ * Sectores de la ruleta. Cada premio ocupa un arco proporcional a sus papelitos.
  * Los papelitos "sin premio" se reparten en porciones iguales entre los premios,
  * para que la rueda alterne colores; el área total sigue siendo la proporción real.
  */
@@ -313,14 +241,6 @@ export function csvCell(v) {
   return /[";\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
-export const FINAL_OUTCOME_TEXT = {
-  pending: 'Sorteado, sin confirmar',
-  won: 'Ganó',
-  won_ceded: 'Ganó (cedió su premio anterior)',
-  absent: 'No estaba',
-  declined: 'Prefirió su premio anterior',
-  unassigned: 'Sin participantes disponibles',
-};
 export const LEFTOVER_OUTCOME_TEXT = { pending: 'Sorteado, sin confirmar', won: 'Ganó', absent: 'No estaba' };
 
 /**
@@ -328,22 +248,12 @@ export const LEFTOVER_OUTCOME_TEXT = { pending: 'Sorteado, sin confirmar', won: 
  * Empieza con BOM para que Excel respete los acentos.
  */
 export function buildResultsCsv(state) {
-  const ceded = new Set(state.finals.filter((f) => f.outcome === 'won_ceded').map((f) => f.dni));
-  const person = new Map(state.spins.map((s) => [s.dni, s]));
-  const rows = [['Etapa', 'Premio', 'Nombre', 'Apellido', 'DNI', 'Resultado', 'Fecha y hora']];
+  const rows = [['Etapa', 'Premio', 'DNI', 'Resultado', 'Fecha y hora']];
   for (const s of [...state.spins].sort(byTs)) {
-    const res = s.prizeId ? (ceded.has(s.dni) ? 'Ganó (lo cedió en la final)' : 'Ganó') : 'Sin premio';
-    rows.push(['Primera ruleta', s.prizeId ? firstPrizeName(s.prizeId) : '', s.nombre, s.apellido, s.dni, res, fmtDateTime(s.ts)]);
+    rows.push(['Ruleta', s.prizeId ? firstPrizeName(s.prizeId) : '', s.dni, s.prizeId ? 'Ganó' : 'Sin premio', fmtDateTime(s.ts)]);
   }
   for (const l of [...state.leftover].sort((a, b) => a.ts - b.ts)) {
-    const p = person.get(l.dni) || {};
-    let res = LEFTOVER_OUTCOME_TEXT[l.outcome] || l.outcome;
-    if (l.outcome === 'won' && ceded.has(l.dni)) res = 'Ganó (lo cedió en la final)';
-    rows.push(['Premios sobrantes', firstPrizeName(l.prizeId), p.nombre, p.apellido, l.dni, res, fmtDateTime(l.ts)]);
-  }
-  for (const f of [...state.finals].sort((a, b) => a.ts - b.ts)) {
-    const p = (f.dni && person.get(f.dni)) || {};
-    rows.push(['Final', FINAL_PRIZES[f.prizeIdx]?.name, p.nombre, p.apellido, f.dni || '', FINAL_OUTCOME_TEXT[f.outcome] || f.outcome, fmtDateTime(f.ts)]);
+    rows.push(['Premios sobrantes', firstPrizeName(l.prizeId), l.dni, LEFTOVER_OUTCOME_TEXT[l.outcome] || l.outcome, fmtDateTime(l.ts)]);
   }
   return '﻿' + rows.map((r) => r.map(csvCell).join(';')).join('\r\n') + '\r\n';
 }

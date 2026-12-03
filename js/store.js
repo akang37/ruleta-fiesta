@@ -4,8 +4,10 @@ import * as E from './engine.js';
 import { APP_VERSION } from './version.js';
 
 let DB_NAME = 'ruleta-fiesta';
-const DB_VERSION = 1;
-const ALL = ['kv', 'spins', 'leftover', 'finals', 'log'];
+// Versión 2: sin ruleta final y sin nombres (solo DNI).
+const DB_VERSION = 2;
+const ALL = ['kv', 'spins', 'leftover', 'log'];
+const BACKUP_FORMAT_VERSION = 2;
 
 export class AppError extends Error {
   constructor(code, message) {
@@ -25,13 +27,32 @@ function openDb() {
   if (!dbPromise) {
     dbPromise = new Promise((resolve, reject) => {
       const r = indexedDB.open(DB_NAME, DB_VERSION);
-      r.onupgradeneeded = () => {
+      r.onupgradeneeded = (ev) => {
         const db = r.result;
-        db.createObjectStore('kv', { keyPath: 'key' });
-        db.createObjectStore('spins', { keyPath: 'dni' });
-        db.createObjectStore('leftover', { keyPath: 'id', autoIncrement: true });
-        db.createObjectStore('finals', { keyPath: 'id', autoIncrement: true });
-        db.createObjectStore('log', { keyPath: 'id', autoIncrement: true });
+        if (ev.oldVersion < 1) {
+          db.createObjectStore('kv', { keyPath: 'key' });
+          db.createObjectStore('spins', { keyPath: 'dni' });
+          db.createObjectStore('leftover', { keyPath: 'id', autoIncrement: true });
+          db.createObjectStore('log', { keyPath: 'id', autoIncrement: true });
+        }
+        if (ev.oldVersion >= 1 && ev.oldVersion < 2) {
+          // Desde la versión 1.0.x: se saca la ruleta final y los nombres.
+          if (db.objectStoreNames.contains('finals')) db.deleteObjectStore('finals');
+          const tx = r.transaction;
+          const spins = tx.objectStore('spins');
+          spins.openCursor().onsuccess = (e) => {
+            const c = e.target.result;
+            if (!c) return;
+            const { dni, prizeId, ts } = c.value;
+            c.update({ dni, prizeId, ts });
+            c.continue();
+          };
+          const kv = tx.objectStore('kv');
+          kv.get('config').onsuccess = (e) => {
+            const cfg = e.target.result;
+            if (cfg && !E.PHASES.includes(cfg.phase)) kv.put({ ...cfg, phase: 'done' });
+          };
+        }
       };
       r.onsuccess = () => {
         const db = r.result;
@@ -86,13 +107,14 @@ export const DEFAULT_CONFIG = Object.freeze({
 });
 
 async function loadTx(tx) {
-  const [config, spins, leftover, finals] = await Promise.all([
+  const [config, spins, leftover] = await Promise.all([
     req(tx.objectStore('kv').get('config')),
     req(tx.objectStore('spins').getAll()),
     req(tx.objectStore('leftover').getAll()),
-    req(tx.objectStore('finals').getAll()),
   ]);
-  return { config: { ...DEFAULT_CONFIG, ...(config || {}) }, spins, leftover, finals };
+  const cfg = { ...DEFAULT_CONFIG, ...(config || {}) };
+  if (!E.PHASES.includes(cfg.phase)) cfg.phase = 'done';
+  return { config: cfg, spins, leftover };
 }
 
 function saveConfig(tx, config, patch = {}, countsAsChange = true) {
@@ -107,7 +129,7 @@ function addLog(tx, action, detail = '') {
 }
 
 export async function getState() {
-  return run(['kv', 'spins', 'leftover', 'finals'], 'readonly', loadTx);
+  return run(['kv', 'spins', 'leftover'], 'readonly', loadTx);
 }
 
 export async function getLog() {
@@ -121,23 +143,21 @@ export async function dniExists(dni) {
 }
 
 // ---------------------------------------------------------------------------
-// Primera ruleta
+// La ruleta
 // ---------------------------------------------------------------------------
 
 /** Decide y guarda la tirada. Devuelve la tirada y el bowl tal como estaba antes de sacar. */
-export async function spinFirst(person, rng) {
-  const dni = E.normalizeDni(person.dni);
-  const nombre = E.normalizeName(person.nombre);
-  const apellido = E.normalizeName(person.apellido);
-  if (!dni || !nombre || !apellido) throw new AppError('INVALID');
-  return run(['kv', 'spins', 'leftover', 'finals'], 'readwrite', async (tx) => {
+export async function spinFirst(rawDni, rng) {
+  const dni = E.normalizeDni(rawDni);
+  if (!dni) throw new AppError('INVALID');
+  return run(['kv', 'spins', 'leftover'], 'readwrite', async (tx) => {
     const st = await loadTx(tx);
     if (st.config.phase !== 'first') throw new AppError('CLOSED');
     if (st.config.queueCount == null) throw new AppError('NO_QUEUE');
     if (await req(tx.objectStore('spins').get(dni))) throw new AppError('DUPLICATE');
     const bowl = E.firstBowl(st);
     const prizeId = E.drawFromBowl(bowl, rng);
-    const spin = { dni, nombre, apellido, prizeId, ts: Date.now() };
+    const spin = { dni, prizeId, ts: Date.now() };
     tx.objectStore('spins').add(spin);
     saveConfig(tx, st.config);
     return { spin, bowl };
@@ -158,7 +178,7 @@ export async function setQueue(n) {
 }
 
 // ---------------------------------------------------------------------------
-// Etapas
+// Etapas: 'first' (ruleta abierta), 'leftover' (sorteo de sobrantes), 'done' (cerrada)
 // ---------------------------------------------------------------------------
 
 export async function setPhase(target) {
@@ -172,14 +192,14 @@ export async function setPhase(target) {
       if (!st.spins.length) throw new AppError('NO_SPINS');
       if (!remaining) throw new AppError('NO_LEFTOVER');
       addLog(tx, 'Paso a premios sobrantes', `${remaining} premios sin salir`);
-    } else if (target === 'final') {
+    } else if (target === 'done') {
       if (from !== 'first' && from !== 'leftover') throw new AppError('BAD_PHASE');
       if (!st.spins.length) throw new AppError('NO_SPINS');
       if (st.leftover.some((l) => l.outcome === 'pending')) throw new AppError('PENDING');
-      addLog(tx, 'Paso a la final', remaining ? `Quedaron ${remaining} premios de la primera ruleta sin asignar` : '');
+      addLog(tx, 'Ruleta cerrada', remaining ? `Quedaron ${remaining} premios sin asignar` : 'Se entregaron todos los premios');
     } else if (target === 'first') {
-      if (st.leftover.length || st.finals.length) throw new AppError('ALREADY_DRAWN');
-      addLog(tx, 'Vuelta a la primera ruleta');
+      if (st.leftover.length) throw new AppError('ALREADY_DRAWN');
+      addLog(tx, 'Ruleta reabierta');
     } else {
       throw new AppError('BAD_PHASE');
     }
@@ -204,7 +224,7 @@ export async function drawLeftover(rng) {
     const entry = { prizeId: s.nextPrizeId, dni: person.dni, outcome: 'pending', ts: Date.now() };
     entry.id = await req(tx.objectStore('leftover').add(entry));
     const redraw = st.leftover.some((l) => l.prizeId === s.nextPrizeId && l.outcome === 'absent');
-    addLog(tx, redraw ? 'Re-sorteo de sobrante' : 'Sorteo de sobrante', `${E.firstPrizeName(entry.prizeId)}: salió ${E.fullName(person)} (DNI ${person.dni}) entre ${s.eligible.length}`);
+    addLog(tx, redraw ? 'Re-sorteo de sobrante' : 'Sorteo de sobrante', `${E.firstPrizeName(entry.prizeId)}: salió el DNI ${person.dni} entre ${s.eligible.length}`);
     saveConfig(tx, st.config);
     return { entry, eligible: s.eligible, fresh: true };
   });
@@ -216,72 +236,8 @@ export async function resolveLeftover(id, outcome) {
     const st = await loadTx(tx);
     const entry = st.leftover.find((l) => l.id === id);
     if (!entry || entry.outcome !== 'pending') throw new AppError('NOT_PENDING');
-    const person = st.spins.find((s) => s.dni === entry.dni);
     tx.objectStore('leftover').put({ ...entry, outcome, resolvedAt: Date.now() });
-    addLog(tx, outcome === 'won' ? 'Sobrante entregado' : 'Sobrante: no está', `${E.firstPrizeName(entry.prizeId)}: ${E.fullName(person)} (DNI ${entry.dni})`);
-    saveConfig(tx, st.config);
-  });
-}
-
-// ---------------------------------------------------------------------------
-// Ruleta final
-// ---------------------------------------------------------------------------
-
-export async function drawFinal(rng) {
-  return run(ALL, 'readwrite', async (tx) => {
-    const st = await loadTx(tx);
-    if (st.config.phase !== 'final') throw new AppError('BAD_PHASE');
-    const idx = E.finalCurrent(st);
-    if (idx == null) throw new AppError('FINAL_DONE');
-    const eligible = E.finalEligible(st, idx);
-    const pending = E.finalPending(st);
-    if (pending) return { entry: pending, eligible, fresh: false };
-    if (!eligible.length) throw new AppError('NO_ELIGIBLE');
-    const person = E.pickUniform(eligible, rng);
-    const entry = { prizeIdx: idx, dni: person.dni, outcome: 'pending', ts: Date.now() };
-    entry.id = await req(tx.objectStore('finals').add(entry));
-    const redraw = st.finals.some((f) => f.prizeIdx === idx);
-    addLog(tx, redraw ? 'Re-sorteo de la final' : 'Giro de la final', `${E.FINAL_PRIZES[idx].name}: salió ${E.fullName(person)} (DNI ${person.dni}) entre ${eligible.length}`);
-    saveConfig(tx, st.config);
-    return { entry, eligible, fresh: true };
-  });
-}
-
-const FINAL_LOG = {
-  won: 'Final: gana',
-  won_ceded: 'Final: gana y cede su premio anterior',
-  absent: 'Final: no está',
-  declined: 'Final: prefiere su premio anterior',
-};
-
-export async function resolveFinal(id, outcome) {
-  if (!FINAL_LOG[outcome]) throw new AppError('INVALID');
-  return run(ALL, 'readwrite', async (tx) => {
-    const st = await loadTx(tx);
-    const entry = st.finals.find((f) => f.id === id);
-    if (!entry || entry.outcome !== 'pending') throw new AppError('NOT_PENDING');
-    const prev = E.previousPrizeId(st, entry.dni);
-    if (outcome === 'won' && prev) throw new AppError('HAS_PREVIOUS');
-    if ((outcome === 'won_ceded' || outcome === 'declined') && !prev) throw new AppError('NO_PREVIOUS');
-    const person = st.spins.find((s) => s.dni === entry.dni);
-    tx.objectStore('finals').put({ ...entry, outcome, resolvedAt: Date.now() });
-    const extra = prev ? ` · premio anterior: ${E.firstPrizeName(prev)}` : '';
-    addLog(tx, FINAL_LOG[outcome], `${E.FINAL_PRIZES[entry.prizeIdx].name}: ${E.fullName(person)} (DNI ${entry.dni})${extra}`);
-    saveConfig(tx, st.config);
-  });
-}
-
-/** Cuando no queda nadie para un premio mayor, se deja sin asignar y se sigue. */
-export async function leaveFinalUnassigned() {
-  return run(ALL, 'readwrite', async (tx) => {
-    const st = await loadTx(tx);
-    if (st.config.phase !== 'final') throw new AppError('BAD_PHASE');
-    const idx = E.finalCurrent(st);
-    if (idx == null) throw new AppError('FINAL_DONE');
-    if (E.finalPending(st)) throw new AppError('PENDING');
-    if (E.finalEligible(st, idx).length) throw new AppError('HAS_ELIGIBLE');
-    tx.objectStore('finals').add({ prizeIdx: idx, dni: null, outcome: 'unassigned', ts: Date.now() });
-    addLog(tx, 'Final: premio sin asignar', `${E.FINAL_PRIZES[idx].name}: no quedaban participantes`);
+    addLog(tx, outcome === 'won' ? 'Sobrante entregado' : 'Sobrante: no está', `${E.firstPrizeName(entry.prizeId)}: DNI ${entry.dni}`);
     saveConfig(tx, st.config);
   });
 }
@@ -306,10 +262,10 @@ export async function logAction(action, detail) {
 
 export async function exportBackup() {
   return run(ALL, 'readwrite', async (tx) => {
-    const [kv, spins, leftover, finals, log] = await Promise.all(ALL.map((s) => req(tx.objectStore(s).getAll())));
+    const [kv, spins, leftover, log] = await Promise.all(ALL.map((s) => req(tx.objectStore(s).getAll())));
     const config = { ...DEFAULT_CONFIG, ...(kv.find((k) => k.key === 'config') || {}) };
     const exportedAt = Date.now();
-    const backup = { format: 'ruleta-fiesta-respaldo', formatVersion: 1, appVersion: APP_VERSION, exportedAt, kv, spins, leftover, finals, log };
+    const backup = { format: 'ruleta-fiesta-respaldo', formatVersion: BACKUP_FORMAT_VERSION, appVersion: APP_VERSION, exportedAt, kv, spins, leftover, log };
     saveConfig(tx, config, { lastBackupChanges: config.changes }, false);
     addLog(tx, 'Respaldo descargado', `${spins.length} tiradas`);
     return backup;
@@ -321,19 +277,18 @@ export function validateBackup(b) {
     throw new AppError('BAD_BACKUP', m);
   };
   if (!b || b.format !== 'ruleta-fiesta-respaldo') bad('El archivo no es un respaldo de esta app.');
-  if (b.formatVersion !== 1) bad('El respaldo es de una versión que esta app no reconoce.');
+  if (b.formatVersion !== BACKUP_FORMAT_VERSION) bad('El respaldo es de otra versión de la app (con nombres y ruleta final) y no se puede restaurar en esta.');
   for (const k of ALL) if (!Array.isArray(b[k])) bad(`Falta la sección "${k}".`);
   const dnis = new Set();
   for (const s of b.spins) {
-    if (!s || typeof s.dni !== 'string' || !E.normalizeDni(s.dni) || typeof s.nombre !== 'string' || typeof s.ts !== 'number') bad('Hay una tirada con datos inválidos.');
+    if (!s || typeof s.dni !== 'string' || !E.normalizeDni(s.dni) || typeof s.ts !== 'number') bad('Hay una tirada con datos inválidos.');
     if (s.prizeId !== null && !E.firstPrize(s.prizeId)) bad('Hay una tirada con un premio desconocido.');
     if (dnis.has(s.dni)) bad('Hay un DNI repetido.');
     dnis.add(s.dni);
   }
   for (const l of b.leftover) if (!E.LEFTOVER_OUTCOMES.includes(l.outcome) || !E.firstPrize(l.prizeId) || typeof l.id !== 'number') bad('Hay un sorteo de sobrantes inválido.');
-  for (const f of b.finals) if (!E.FINAL_OUTCOMES.includes(f.outcome) || !(f.prizeIdx in E.FINAL_PRIZES) || typeof f.id !== 'number') bad('Hay un giro de la final inválido.');
   const cfg = b.kv.find((k) => k.key === 'config');
-  if (!cfg || !['first', 'leftover', 'final'].includes(cfg.phase)) bad('Falta la configuración.');
+  if (!cfg || !E.PHASES.includes(cfg.phase)) bad('Falta la configuración.');
   return { spins: b.spins.length, exportedAt: b.exportedAt, phase: cfg.phase, hasPin: b.kv.some((k) => k.key === 'auth') };
 }
 
@@ -353,7 +308,7 @@ export async function restoreBackup(b) {
 export async function resetData() {
   return run(ALL, 'readwrite', async (tx) => {
     const cfg = { ...DEFAULT_CONFIG, ...((await req(tx.objectStore('kv').get('config'))) || {}) };
-    for (const s of ['spins', 'leftover', 'finals', 'log']) tx.objectStore(s).clear();
+    for (const s of ['spins', 'leftover', 'log']) tx.objectStore(s).clear();
     tx.objectStore('kv').put({ ...DEFAULT_CONFIG, title: cfg.title, sound: cfg.sound });
     addLog(tx, 'Datos borrados', 'Se borraron tiradas, sorteos y registro. Se mantuvo el PIN.');
   });

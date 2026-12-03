@@ -202,22 +202,6 @@ h2 { margin: 0; font-family: var(--serif); font-weight: 700; font-size: clamp(26
 .chip i { width: 12px; height: 12px; border-radius: 50%; display: inline-block; flex: none; }
 .chip b { color: var(--gold); font-weight: 800; }
 
-/* Premios mayores en el panel lateral */
-.podium { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 8px; }
-.podium li {
-  display: flex; gap: 14px; align-items: center; padding: 10px 14px; border-radius: 14px;
-  background: rgba(255, 255, 255, 0.04); border: 1px solid var(--line); opacity: 0.75;
-}
-.podium li.current { opacity: 1; border-color: rgba(246, 196, 83, 0.6); background: rgba(246, 196, 83, 0.1); }
-.podium li.done { opacity: 1; }
-.podium .n {
-  width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; flex: none;
-  font-weight: 900; background: rgba(246, 196, 83, 0.18); color: var(--gold-2);
-}
-.podium b { display: block; font-size: 16px; }
-.podium small { color: var(--muted); font-size: 14px; }
-.podium li.done small { color: var(--gold-2); font-weight: 700; }
-
 /* Capa de resultados */
 .overlay {
   position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: 88px 24px 24px;
@@ -259,17 +243,8 @@ h2 { margin: 0; font-family: var(--serif); font-weight: 700; font-size: clamp(26
 .dialog p b { color: var(--cream); }
 .dialog .btn-row { justify-content: flex-end; }
 
-/* Ganadores */
-.winners { width: min(1100px, 100%); display: grid; gap: 26px; text-align: center; }
-.winner-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 18px; }
-.winner {
-  padding: 26px 22px; border-radius: var(--radius); display: grid; gap: 10px; align-content: start;
-  background: linear-gradient(180deg, rgba(255, 226, 154, 0.16), rgba(43, 34, 102, 0.9));
-  border: 1px solid rgba(255, 226, 154, 0.35);
-}
-.winner .place { font-weight: 900; color: var(--gold); letter-spacing: 0.14em; text-transform: uppercase; font-size: 13px; }
-.winner .prize { font-size: 18px; font-weight: 700; color: var(--muted); }
-.winner .name { font-family: var(--serif); font-size: clamp(26px, 2.8vw, 36px); font-weight: 700; line-height: 1.1; }
+/* Ruleta cerrada */
+.closing { width: min(1100px, 100%); display: grid; gap: 26px; text-align: center; }
 
 /* Panel de administración */
 .admin {

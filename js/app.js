@@ -22,28 +22,24 @@ const PRIZE_COLORS = {
   recortador: ['#c9e265', '#1a1238'],
 };
 const BLANK_COLORS = ['#2c2460', '#cfc6f0'];
-const NAME_COLORS = [
+const DNI_COLORS = [
   ['#3d7bff', '#ffffff'], ['#ff6b5a', '#ffffff'], ['#19b9a0', '#ffffff'], ['#ffb547', '#1a1238'],
   ['#a777ff', '#ffffff'], ['#e0457b', '#ffffff'], ['#5ccf6a', '#1a1238'], ['#ff8fb8', '#1a1238'],
 ];
 
 const ERRORS = {
   NO_QUEUE: 'Todavía no se cargó la cantidad de personas de la fila. Se carga desde el panel.',
-  CLOSED: 'La primera ruleta ya está cerrada.',
+  CLOSED: 'La ruleta ya está cerrada.',
   DUPLICATE: 'Este DNI ya participó.',
   INVALID: 'Hay datos inválidos.',
   NO_ELIGIBLE: 'No quedan participantes para sortear.',
   NOTHING_LEFT: 'No quedan premios para sortear.',
-  FINAL_DONE: 'Ya se sortearon los tres premios mayores.',
-  NO_SPINS: 'Todavía no giró nadie en la primera ruleta.',
+  NO_SPINS: 'Todavía no giró nadie.',
   PENDING: 'Primero hay que resolver el sorteo que está en pantalla.',
-  ALREADY_DRAWN: 'Ya hubo sorteos de sobrantes o de la final: no se puede volver a la primera ruleta.',
+  ALREADY_DRAWN: 'Ya hubo sorteos de premios sobrantes: no se puede volver a abrir la ruleta.',
   NO_LEFTOVER: 'No quedan premios sobrantes.',
   BAD_PHASE: 'Esa acción no corresponde a la etapa actual.',
   NOT_PENDING: 'Ese sorteo ya estaba resuelto.',
-  HAS_PREVIOUS: 'Esta persona tiene un premio anterior: hay que elegir con cuál se queda.',
-  NO_PREVIOUS: 'Esta persona no tiene premio anterior.',
-  HAS_ELIGIBLE: 'Todavía quedan participantes para este premio.',
 };
 const errorText = (e) => (e && e.code === 'BAD_BACKUP' ? e.message : (e && ERRORS[e.code]) || (e && e.message) || 'Error desconocido.');
 
@@ -70,8 +66,8 @@ let pinSet = false;
 let wheel = null;
 const sound = new Sound();
 const ui = {
-  person: null, // quien está por girar en la primera ruleta
-  prefill: null, // datos para volver a mostrar en el formulario
+  dni: null, // DNI de quien está por girar
+  prefill: '', // DNI para volver a mostrar en el formulario
   registerError: '',
   busy: false,
   spinning: false,
@@ -143,15 +139,14 @@ function render() {
     return;
   }
   const phase = state.config.phase;
-  if (phase === 'final' && E.finalCurrent(state) == null && !ui.overlay) {
+  if (phase === 'done' && !ui.overlay) {
     hideOverlay();
-    renderWinners();
+    renderDone();
     return;
   }
   showScreen('stage');
   if (phase === 'first') renderFirst();
   else if (phase === 'leftover') renderLeftover();
-  else renderFinal();
   renderOverlay();
 }
 
@@ -171,13 +166,13 @@ function firstItems(bowl) {
   });
 }
 
-function nameItems(people) {
+function dniItems(people) {
   if (!people.length) return [{ key: 'nadie', weight: 1, label: '', color: BLANK_COLORS[0], ink: BLANK_COLORS[1] }];
-  const n = NAME_COLORS.length;
+  const n = DNI_COLORS.length;
   return people.map((p, i) => {
-    let c = NAME_COLORS[i % n];
-    if (i === people.length - 1 && i > 0 && i % n === 0) c = NAME_COLORS[3]; // que el último no repita color con el primero
-    return { key: p.dni, weight: 1, label: E.shortName(p), color: c[0], ink: c[1] };
+    let c = DNI_COLORS[i % n];
+    if (i === people.length - 1 && i > 0 && i % n === 0) c = DNI_COLORS[3]; // que el último no repita color con el primero
+    return { key: p.dni, weight: 1, label: p.dni, color: c[0], ink: c[1] };
   });
 }
 
@@ -185,17 +180,17 @@ const spinHint = () =>
   ui.spinning ? '<p class="hint">Girando…</p>' : '<p class="hint">Tocá <b>GIRAR</b> en el centro de la ruleta.</p>';
 const noticeHtml = () => (ui.notice ? `<p class="note">${ui.notice}</p>` : '');
 
-// --- Primera ruleta --------------------------------------------------------
+// --- La ruleta -----------------------------------------------------------------
 
 function renderFirst() {
   if (!wheelFrozen()) wheel.setItems(firstItems(E.firstBowl(state)));
-  if (ui.person) {
+  if (ui.dni) {
     el.hub.disabled = ui.busy || ui.spinning || !!ui.overlay;
     setSide(`<div class="side-block">
-      <p class="kicker">${ui.spinning ? '¡Suerte!' : 'Le toca a'}</p>
-      <p class="turn-name">${esc(E.fullName(ui.person))}</p>
+      <p class="kicker">${ui.spinning ? '¡Suerte!' : 'Le toca al DNI'}</p>
+      <p class="turn-name">${esc(ui.dni)}</p>
       ${spinHint()}
-      ${ui.spinning || ui.overlay ? '' : '<div><button class="btn small" type="button" data-action="edit-person">Corregir los datos</button></div>'}
+      ${ui.spinning || ui.overlay ? '' : '<div><button class="btn small" type="button" data-action="edit-person">Corregir el DNI</button></div>'}
     </div>`);
     return;
   }
@@ -210,18 +205,14 @@ function renderFirst() {
   }
   setSide(`<form id="registerForm" class="card" autocomplete="off" novalidate>
       <h2>Anotate y girá</h2>
-      <label class="field"><span>Nombre</span><input name="nombre" maxlength="60" autocapitalize="words" autocomplete="off" enterkeyhint="next" spellcheck="false"></label>
-      <label class="field"><span>Apellido</span><input name="apellido" maxlength="60" autocapitalize="words" autocomplete="off" enterkeyhint="next" spellcheck="false"></label>
       <label class="field"><span>DNI <em>solo números, sin puntos</em></span><input name="dni" inputmode="numeric" pattern="[0-9]*" autocomplete="off" enterkeyhint="go"></label>
       <p class="form-error" role="alert"></p>
       <button class="btn primary wide" type="submit">Ir a la ruleta</button>
     </form>`);
   const form = $('#registerForm');
   if (ui.prefill) {
-    form.nombre.value = ui.prefill.nombre;
-    form.apellido.value = ui.prefill.apellido;
-    form.dni.value = ui.prefill.dni;
-    ui.prefill = null;
+    form.dni.value = ui.prefill;
+    ui.prefill = '';
   }
   if (ui.registerError) {
     form.querySelector('.form-error').textContent = ui.registerError;
@@ -232,37 +223,33 @@ function renderFirst() {
 
 async function onRegister(form) {
   const err = form.querySelector('.form-error');
-  for (const i of form.querySelectorAll('input')) i.removeAttribute('aria-invalid');
-  const fail = (msg, input) => {
+  form.dni.removeAttribute('aria-invalid');
+  const fail = (msg) => {
     err.textContent = msg;
-    input.setAttribute('aria-invalid', 'true');
-    input.focus();
+    form.dni.setAttribute('aria-invalid', 'true');
+    form.dni.focus();
   };
-  const nombre = E.normalizeName(form.nombre.value);
-  const apellido = E.normalizeName(form.apellido.value);
   const dni = E.normalizeDni(form.dni.value);
-  if (!nombre) return fail('Falta el nombre.', form.nombre);
-  if (!apellido) return fail('Falta el apellido.', form.apellido);
-  if (!dni) return fail('El DNI va solo con números, sin puntos.', form.dni);
-  if (await S.dniExists(dni)) return fail('Este DNI ya participó.', form.dni);
+  if (!dni) return fail('El DNI va solo con números, sin puntos.');
+  if (await S.dniExists(dni)) return fail('Este DNI ya participó.');
   document.activeElement?.blur();
-  ui.person = { nombre, apellido, dni };
+  ui.dni = dni;
   render();
 }
 
 async function spinFirst() {
-  if (!ui.person) return;
+  if (!ui.dni) return;
   ui.busy = true;
   el.hub.disabled = true;
   let res;
   try {
-    res = await S.spinFirst(ui.person); // decide y guarda ANTES de la animación
+    res = await S.spinFirst(ui.dni); // decide y guarda ANTES de la animación
   } catch (e) {
     ui.busy = false;
     if (e.code === 'DUPLICATE') {
-      ui.prefill = ui.person;
+      ui.prefill = ui.dni;
       ui.registerError = 'Este DNI ya participó.';
-      ui.person = null;
+      ui.dni = null;
     } else {
       await alertDialog('No se pudo girar', errorText(e));
     }
@@ -289,7 +276,7 @@ async function spinFirst() {
 function renderLeftover() {
   const s = E.leftoverStatus(state);
   if (!wheelFrozen()) {
-    wheel.setItems(nameItems(s.eligible));
+    wheel.setItems(dniItems(s.eligible));
     if (s.pending) wheel.showIndex(s.eligible.findIndex((p) => p.dni === s.pending.dni));
   }
   if (s.done) {
@@ -300,7 +287,7 @@ function renderLeftover() {
       <h2>${left ? 'No quedan personas sin premio para sortear' : 'Listo: ya se sortearon los premios sobrantes'}</h2>
       ${left ? `<p class="muted">${plural(left, 'premio quedó', 'premios quedaron')} sin asignar.</p>` : ''}
       ${noticeHtml()}
-      <div><button class="btn primary" type="button" data-action="go-final">Pasar a la final</button></div>
+      <div><button class="btn primary" type="button" data-action="close-roulette">Cerrar la ruleta</button></div>
     </div>`);
     return;
   }
@@ -309,75 +296,26 @@ function renderLeftover() {
   setSide(`<div class="side-block">
     <p class="kicker">Premio sobrante · ${Math.min(total, s.awarded + 1)} de ${total}</p>
     <p class="display">${esc(E.firstPrizeName(s.nextPrizeId))}</p>
-    <p class="lead">Se sortea entre quienes giraron y no ganaron. Participan ${plural(s.eligible.length, 'persona', 'personas')}.</p>
+    <p class="lead">Se sortea entre los DNI que giraron y no ganaron. Participan ${plural(s.eligible.length, 'persona', 'personas')}.</p>
     ${noticeHtml()}
     ${spinHint()}
   </div>`);
 }
 
-// --- Ruleta final -------------------------------------------------------------
-
-function renderFinal() {
-  const idx = E.finalCurrent(state);
-  const podium = finalPodium(idx);
-  if (idx == null) {
-    // Ya salieron los 3; se está mostrando el festejo del último.
-    el.hub.disabled = true;
-    setSide(`<div class="side-block"><p class="kicker">Ruleta final</p><ol class="podium">${podium}</ol></div>`);
-    return;
-  }
-  const prize = E.FINAL_PRIZES[idx];
-  const eligible = E.finalEligible(state, idx);
-  const pending = E.finalPending(state);
-  if (!wheelFrozen()) {
-    wheel.setItems(nameItems(eligible));
-    if (pending) wheel.showIndex(eligible.findIndex((p) => p.dni === pending.dni));
-  }
-  if (!eligible.length && !pending) {
-    el.hub.disabled = true;
-    setSide(`<div class="side-block">
-      <p class="kicker">Premio mayor · ${idx + 1} de 3</p>
-      <p class="display">${esc(prize.name)}</p>
-      <p class="lead">No quedan participantes para este premio.</p>
-      <div><button class="btn" type="button" data-action="final-unassigned">Dejarlo sin asignar y seguir</button></div>
-      <ol class="podium">${podium}</ol>
-    </div>`);
-    return;
-  }
-  el.hub.disabled = ui.busy || ui.spinning || !!pending || !!ui.overlay;
-  setSide(`<div class="side-block">
-    <p class="kicker">Premio mayor · ${idx + 1} de 3</p>
-    <p class="display">${esc(prize.name)}</p>
-    <p class="lead">Participan ${plural(eligible.length, 'persona', 'personas')}.</p>
-    ${noticeHtml()}
-    ${spinHint()}
-    <ol class="podium">${podium}</ol>
-  </div>`);
-}
-
-function finalPodium(idx) {
-  return E.finalWinners(state)
-    .map((w) => {
-      const status = w.person ? esc(E.fullName(w.person)) : w.status === 'unassigned' ? 'Sin asignar' : w.idx === idx ? 'Se sortea ahora' : 'Después';
-      return `<li class="${w.idx === idx ? 'current' : ''}${w.person ? ' done' : ''}"><span class="n">${w.idx + 1}</span><div><b>${esc(w.prize.name)}</b><small>${status}</small></div></li>`;
-    })
-    .join('');
-}
-
-async function spinNames(kind) {
+async function spinLeftover() {
   ui.busy = true;
   el.hub.disabled = true;
   ui.notice = '';
   let res;
   try {
-    res = kind === 'leftover' ? await S.drawLeftover() : await S.drawFinal(); // decide y guarda ANTES de animar
+    res = await S.drawLeftover(); // decide y guarda ANTES de animar
   } catch (e) {
     ui.busy = false;
     await alertDialog('No se pudo girar', errorText(e));
     await refresh();
     return;
   }
-  wheel.setItems(nameItems(res.eligible));
+  wheel.setItems(dniItems(res.eligible));
   const idx = res.eligible.findIndex((p) => p.dni === res.entry.dni);
   if (res.fresh) {
     ui.spinning = true;
@@ -390,21 +328,15 @@ async function spinNames(kind) {
   await refresh();
 }
 
-function renderWinners() {
-  showScreen('winners');
-  const cards = E.finalWinners(state)
-    .map(
-      (w) => `<div class="winner">
-        <span class="place">Premio mayor ${w.idx + 1}</span>
-        <span class="prize">${esc(w.prize.name)}</span>
-        <span class="name">${w.person ? esc(E.fullName(w.person)) : 'Sin asignar'}</span>
-      </div>`,
-    )
-    .join('');
-  $('#screen-winners').innerHTML = `<div class="winners">
-      <p class="kicker">Ruleta final</p>
-      <h2 class="display">¡Felicitaciones a los ganadores!</h2>
-      <div class="winner-grid">${cards}</div>
+// --- Ruleta cerrada -----------------------------------------------------------
+
+function renderDone() {
+  showScreen('done');
+  const delivered = 30 - E.totalRemaining(E.firstPrizeRemaining(state));
+  $('#screen-done').innerHTML = `<div class="closing">
+      <p class="kicker">${esc(state.config.title)}</p>
+      <h2 class="display">¡Terminó la ruleta!</h2>
+      <p class="lead">Se entregaron ${plural(delivered, 'premio', 'premios')} entre ${plural(state.spins.length, 'participante', 'participantes')}.</p>
     </div>`;
 }
 
@@ -435,46 +367,24 @@ function renderOverlay() {
       ? `<p class="kicker">¡Ganaste!</p><p class="prize-name">${esc(E.firstPrizeName(s.prizeId))}</p>`
       : `<p class="miss">${esc(E.NO_PRIZE_TEXT)}</p>`;
     return showOverlay(`${body}
-      <p class="who"><b>${esc(E.fullName(s))}</b></p>
+      <p class="who">DNI <b>${esc(s.dni)}</b></p>
       <div class="btn-row"><button class="btn primary" type="button" data-action="next-person">Siguiente participante</button></div>`);
   }
   if (o && o.type === 'celebrate') {
     return showOverlay(`<p class="kicker">${esc(o.kicker)}</p>
-      <p class="prize-name">${esc(o.name)}</p>
+      <p class="prize-name">DNI ${esc(o.dni)}</p>
       <p class="who">se lleva <b>${esc(o.prize)}</b></p>
       <div class="btn-row"><button class="btn primary" type="button" data-action="close-celebrate">${esc(o.button)}</button></div>`);
   }
-  const phase = state.config.phase;
-  if (phase === 'leftover') {
+  if (state.config.phase === 'leftover') {
     const p = E.leftoverStatus(state).pending;
     if (p) {
-      const person = state.spins.find((s) => s.dni === p.dni);
       return showOverlay(`<p class="kicker">Premio sobrante · ${esc(E.firstPrizeName(p.prizeId))}</p>
-        <p class="prize-name">${esc(E.fullName(person))}</p>
-        <p class="who">DNI ${esc(p.dni)}</p>
+        <p class="prize-name">DNI ${esc(p.dni)}</p>
         <div class="btn-col">
           <button class="btn primary" type="button" data-action="lo-won">Está: se lleva el premio</button>
           <button class="btn" type="button" data-action="lo-absent">No está</button>
         </div>`);
-    }
-  }
-  if (phase === 'final') {
-    const p = E.finalPending(state);
-    if (p) {
-      const person = state.spins.find((s) => s.dni === p.dni);
-      const prev = E.previousPrizeId(state, p.dni);
-      const prize = E.FINAL_PRIZES[p.prizeIdx].name;
-      const buttons = prev
-        ? `<button class="btn primary" type="button" data-action="fi-ceded">Se queda con ${esc(prize)}</button>
-           <button class="btn" type="button" data-action="fi-declined">Prefiere su ${esc(E.firstPrizeName(prev))}</button>
-           <button class="btn" type="button" data-action="fi-absent">No está</button>`
-        : `<button class="btn primary" type="button" data-action="fi-won">Está: gana el premio</button>
-           <button class="btn" type="button" data-action="fi-absent">No está</button>`;
-      return showOverlay(`<p class="kicker">Premio mayor · ${esc(prize)}</p>
-        <p class="prize-name">${esc(E.fullName(person))}</p>
-        <p class="who">DNI ${esc(p.dni)}</p>
-        ${prev ? `<p class="note">Ya ganó <b>${esc(E.firstPrizeName(prev))}</b>. Elige con qué premio se queda: si se queda con el mayor, el anterior lo regala a quien quiera.</p>` : ''}
-        <div class="btn-col">${buttons}</div>`);
     }
   }
   hideOverlay();
@@ -484,7 +394,7 @@ async function onOverlayAction(action) {
   if (ui.busy) return;
   if (action === 'next-person') {
     ui.overlay = null;
-    ui.person = null;
+    ui.dni = null;
     return refresh();
   }
   if (action === 'close-celebrate') {
@@ -492,61 +402,27 @@ async function onOverlayAction(action) {
     return refresh();
   }
   if (action === 'lo-won' || action === 'lo-absent') return decideLeftover(action === 'lo-won' ? 'won' : 'absent');
-  if (action.startsWith('fi-')) return decideFinal({ 'fi-won': 'won', 'fi-ceded': 'won_ceded', 'fi-declined': 'declined', 'fi-absent': 'absent' }[action]);
 }
 
 async function decideLeftover(outcome) {
   const p = E.leftoverStatus(state).pending;
   if (!p) return;
-  const name = esc(E.fullName(state.spins.find((s) => s.dni === p.dni)));
+  const dni = esc(p.dni);
   const prize = esc(E.firstPrizeName(p.prizeId));
   const ok = await confirmDialog(
     outcome === 'won'
-      ? { title: 'Confirmar ganador', html: `<b>${name}</b> está presente y se lleva <b>${prize}</b>.` }
-      : { title: 'Confirmar que no está', html: `<b>${name}</b> queda afuera del sorteo de sobrantes y también de la final. Se vuelve a girar por <b>${prize}</b>.` },
+      ? { title: 'Confirmar ganador', html: `El DNI <b>${dni}</b> está presente y se lleva <b>${prize}</b>.` }
+      : { title: 'Confirmar que no está', html: `El DNI <b>${dni}</b> queda afuera del sorteo de sobrantes. Se vuelve a girar por <b>${prize}</b>.` },
   );
   if (!ok) return;
   ui.busy = true;
   try {
     await S.resolveLeftover(p.id, outcome);
     if (outcome === 'won') {
-      ui.overlay = { type: 'celebrate', kicker: '¡Felicitaciones!', name: E.fullName(state.spins.find((s) => s.dni === p.dni)), prize: E.firstPrizeName(p.prizeId), button: 'Seguir' };
+      ui.overlay = { type: 'celebrate', kicker: '¡Felicitaciones!', dni: p.dni, prize: E.firstPrizeName(p.prizeId), button: 'Seguir' };
       sound.fanfare();
       confetti(el.confetti);
-    } else ui.notice = `${name} no estaba y queda afuera de los sobrantes y de la final. Se vuelve a girar por este premio.`;
-  } catch (e) {
-    await alertDialog('No se pudo guardar', errorText(e));
-  } finally {
-    ui.busy = false;
-  }
-  await refresh();
-}
-
-async function decideFinal(outcome) {
-  const p = E.finalPending(state);
-  if (!p) return;
-  const person = state.spins.find((s) => s.dni === p.dni);
-  const name = esc(E.fullName(person));
-  const first = esc(person.nombre);
-  const prize = esc(E.FINAL_PRIZES[p.prizeIdx].name);
-  const prev = esc(E.firstPrizeName(E.previousPrizeId(state, p.dni)));
-  const texts = {
-    won: { title: 'Confirmar ganador', html: `<b>${name}</b> está presente y gana <b>${prize}</b>.` },
-    won_ceded: { title: 'Se queda con el premio mayor', html: `<b>${name}</b> se queda con <b>${prize}</b> y regala su <b>${prev}</b> a quien quiera.` },
-    declined: { title: 'Prefiere su premio anterior', html: `<b>${name}</b> se queda con su <b>${prev}</b>. <b>${prize}</b> se vuelve a sortear sin ${first}, que sigue participando por los premios mayores que faltan.` },
-    absent: { title: 'Confirmar que no está', html: `<b>${name}</b> queda afuera del resto de la final y se vuelve a girar por <b>${prize}</b>.` },
-  };
-  if (!(await confirmDialog(texts[outcome]))) return;
-  ui.busy = true;
-  try {
-    await S.resolveFinal(p.id, outcome);
-    if (outcome === 'won' || outcome === 'won_ceded') {
-      const last = p.prizeIdx === E.FINAL_PRIZES.length - 1;
-      ui.overlay = { type: 'celebrate', kicker: `Premio mayor ${p.prizeIdx + 1} de 3`, name: E.fullName(person), prize: E.FINAL_PRIZES[p.prizeIdx].name, button: last ? 'Ver los ganadores' : 'Siguiente premio' };
-      sound.fanfare();
-      confetti(el.confetti, { count: 220, duration: 5200 });
-    } else if (outcome === 'absent') ui.notice = `${name} no estaba y queda afuera de la final. Se vuelve a girar por este premio.`;
-    else ui.notice = `${name} se queda con su ${prev}. Se vuelve a girar por este premio.`;
+    } else ui.notice = `El DNI ${dni} no estaba y queda afuera de los sobrantes. Se vuelve a girar por este premio.`;
   } catch (e) {
     await alertDialog('No se pudo guardar', errorText(e));
   } finally {
@@ -727,7 +603,7 @@ function closeAdmin() {
   refresh();
 }
 
-const PHASE_TEXT = { first: 'Primera ruleta', leftover: 'Sorteo de premios sobrantes', final: 'Ruleta final' };
+const PHASE_TEXT = { first: 'Ruleta abierta', leftover: 'Sorteo de premios sobrantes', done: 'Ruleta cerrada' };
 
 function remainingList(rem) {
   return E.FIRST_PRIZES.filter((p) => rem[p.id] > 0)
@@ -754,16 +630,15 @@ async function renderAdmin() {
   const winnersCount = st.spins.filter((s) => s.prizeId).length;
   const [log, persisted, offline] = await Promise.all([S.getLog(), navigator.storage?.persisted?.().catch(() => null) ?? null, offlineReady()]);
   const spinsByTime = [...st.spins].sort((a, b) => b.ts - a.ts);
-  const canGoBack = phase !== 'first' && !st.leftover.length && !st.finals.length;
+  const canReopen = phase !== 'first' && !st.leftover.length;
   const canShare = !!(navigator.canShare && navigator.canShare({ files: [new File(['x'], 'x.csv', { type: 'text/csv' })] }));
 
-  // --- Primera ruleta
   let warnings = '';
   if (phase === 'first') {
     if (st.config.queueCount == null) warnings = '<p class="warn">Todavía no se cargó la cantidad de personas de la fila: nadie puede girar.</p>';
-    else if (pending === 0 && remTotal > 0) warnings = `<p class="warn">Según el último número ya giraron todos, pero quedan ${plural(remTotal, 'premio', 'premios')}. Si sigue habiendo gente en la fila, contala y cargá cuántos quedan. Si no, al pasar a la final se pueden sortear entre quienes no ganaron.</p>`;
-    else if (pending === 0) warnings = '<p class="ok">Ya salieron todos los premios de la primera ruleta. Si gira alguien más, va a salir "sin premio".</p>';
-    else if (pending < remTotal) warnings = `<p class="warn">Hay más premios (${remTotal}) que personas por girar (${pending}): van a sobrar ${remTotal - pending}. Si la fila es más larga, cargá cuántos quedan. Si no, al pasar a la final se pueden sortear entre quienes no ganaron.</p>`;
+    else if (pending === 0 && remTotal > 0) warnings = `<p class="warn">Según el último número ya giraron todos, pero quedan ${plural(remTotal, 'premio', 'premios')}. Si sigue habiendo gente en la fila, contala y cargá cuántos quedan. Si no, al cerrar la ruleta se pueden sortear entre quienes no ganaron.</p>`;
+    else if (pending === 0) warnings = '<p class="ok">Ya salieron todos los premios. Si gira alguien más, va a salir "sin premio".</p>';
+    else if (pending < remTotal) warnings = `<p class="warn">Hay más premios (${remTotal}) que personas por girar (${pending}): van a sobrar ${remTotal - pending}. Si la fila es más larga, cargá cuántos quedan. Si no, al cerrar la ruleta se pueden sortear entre quienes no ganaron.</p>`;
     else warnings = `<p class="ok">Próxima tirada: el bowl tiene ${plural(bowl.prizeTickets, 'papelito con premio', 'papelitos con premio')} y ${plural(bowl.blanks, 'papelito sin premio', 'papelitos sin premio')}.</p>`;
   }
   const queueForm =
@@ -785,24 +660,17 @@ async function renderAdmin() {
   ).join('');
   const recentRows = spinsByTime
     .slice(0, ui.showAll ? undefined : 8)
-    .map((s) => `<tr><td>${E.fmtTime(s.ts)}</td><td>${esc(E.fullName(s))}</td><td>${esc(s.dni)}</td><td>${s.prizeId ? `<span class="tag win">${esc(E.firstPrizeName(s.prizeId))}</span>` : '<span class="tag">Sin premio</span>'}</td></tr>`)
+    .map((s) => `<tr><td>${E.fmtTime(s.ts)}</td><td>${esc(s.dni)}</td><td>${s.prizeId ? `<span class="tag win">${esc(E.firstPrizeName(s.prizeId))}</span>` : '<span class="tag">Sin premio</span>'}</td></tr>`)
     .join('');
 
-  // --- Etapa
   let phaseActions = '';
-  if (phase === 'first') phaseActions = '<button class="btn primary" type="button" data-action="to-final">Pasar a la final</button>';
-  if (phase === 'leftover') phaseActions = '<button class="btn" type="button" data-action="skip-leftover">Ir a la final sin sortear los sobrantes que quedan</button>';
-  if (canGoBack) phaseActions += '<button class="btn" type="button" data-action="back-first">Volver a la primera ruleta</button>';
+  if (phase === 'first') phaseActions = '<button class="btn primary" type="button" data-action="to-close">Cerrar la ruleta</button>';
+  if (phase === 'leftover') phaseActions = '<button class="btn" type="button" data-action="skip-leftover">Cerrar sin sortear los sobrantes que quedan</button>';
+  if (canReopen) phaseActions += '<button class="btn" type="button" data-action="reopen">Volver a abrir la ruleta</button>';
 
-  // --- Sobrantes y final
-  const person = new Map(st.spins.map((s) => [s.dni, s]));
   const leftoverRows = [...st.leftover]
     .sort((a, b) => a.ts - b.ts)
-    .map((l) => `<tr><td>${E.fmtTime(l.ts)}</td><td>${esc(E.firstPrizeName(l.prizeId))}</td><td>${esc(E.fullName(person.get(l.dni)))}</td><td>${E.LEFTOVER_OUTCOME_TEXT[l.outcome]}</td></tr>`)
-    .join('');
-  const finalRows = [...st.finals]
-    .sort((a, b) => a.ts - b.ts)
-    .map((f) => `<tr><td>${E.fmtTime(f.ts)}</td><td>${esc(E.FINAL_PRIZES[f.prizeIdx].name)}</td><td>${f.dni ? esc(E.fullName(person.get(f.dni))) : '—'}</td><td>${E.FINAL_OUTCOME_TEXT[f.outcome]}</td></tr>`)
+    .map((l) => `<tr><td>${E.fmtTime(l.ts)}</td><td>${esc(E.firstPrizeName(l.prizeId))}</td><td>${esc(l.dni)}</td><td>${E.LEFTOVER_OUTCOME_TEXT[l.outcome]}</td></tr>`)
     .join('');
 
   const logRows = log
@@ -829,11 +697,11 @@ async function renderAdmin() {
         ${queueForm}
         ${warnings}
         <div class="row">${phaseActions}</div>
-        ${phase === 'first' ? '<p class="muted small">Al pasar a la final se cierra la primera ruleta. Si quedan premios sin salir, la app ofrece sortearlos antes entre quienes giraron y no ganaron.</p>' : ''}
+        ${phase === 'first' ? '<p class="muted small">Al cerrar la ruleta ya no puede girar nadie más. Si quedan premios sin salir, la app ofrece sortearlos antes entre los DNI que giraron y no ganaron.</p>' : ''}
       </section>
 
       <section>
-        <h3>Premios de la primera ruleta</h3>
+        <h3>Premios</h3>
         <div class="table-wrap"><table>
           <thead><tr><th>Premio</th><th class="num">Total</th><th class="num">Salieron</th><th class="num">Quedan</th></tr></thead>
           <tbody>${prizeRows}</tbody>
@@ -842,12 +710,11 @@ async function renderAdmin() {
 
       <section>
         <h3>${ui.showAll ? 'Todas las tiradas' : 'Últimas tiradas'}</h3>
-        ${st.spins.length ? `<div class="table-wrap"><table><thead><tr><th>Hora</th><th>Nombre</th><th>DNI</th><th>Resultado</th></tr></thead><tbody>${recentRows}</tbody></table></div>` : '<p class="muted">Todavía no giró nadie.</p>'}
+        ${st.spins.length ? `<div class="table-wrap"><table><thead><tr><th>Hora</th><th>DNI</th><th>Resultado</th></tr></thead><tbody>${recentRows}</tbody></table></div>` : '<p class="muted">Todavía no giró nadie.</p>'}
         ${st.spins.length > 8 ? `<div><button class="btn small" type="button" data-action="toggle-all">${ui.showAll ? 'Ver solo las últimas' : `Ver las ${st.spins.length}`}</button></div>` : ''}
       </section>
 
-      ${st.leftover.length ? `<section><h3>Sorteo de premios sobrantes</h3><div class="table-wrap"><table><thead><tr><th>Hora</th><th>Premio</th><th>Persona</th><th>Resultado</th></tr></thead><tbody>${leftoverRows}</tbody></table></div></section>` : ''}
-      ${st.finals.length ? `<section><h3>Ruleta final</h3><div class="table-wrap"><table><thead><tr><th>Hora</th><th>Premio</th><th>Persona</th><th>Resultado</th></tr></thead><tbody>${finalRows}</tbody></table></div></section>` : ''}
+      ${st.leftover.length ? `<section><h3>Sorteo de premios sobrantes</h3><div class="table-wrap"><table><thead><tr><th>Hora</th><th>Premio</th><th>DNI</th><th>Resultado</th></tr></thead><tbody>${leftoverRows}</tbody></table></div></section>` : ''}
 
       <section>
         <h3>Resultados y respaldo</h3>
@@ -855,7 +722,7 @@ async function renderAdmin() {
           <button class="btn primary" type="button" data-action="export-csv">Descargar resultados (Excel)</button>
           ${canShare ? '<button class="btn" type="button" data-action="share-csv">Compartir resultados</button>' : ''}
         </div>
-        <p class="muted small">El archivo de resultados es un CSV que se abre con Excel: tiene todas las tiradas, los sobrantes y la final.</p>
+        <p class="muted small">El archivo de resultados es un CSV que se abre con Excel: tiene todas las tiradas y los sorteos de sobrantes.</p>
         <div class="row">
           <button class="btn" type="button" data-action="backup">Descargar respaldo</button>
           ${canShare ? '<button class="btn" type="button" data-action="share-backup">Compartir respaldo</button>' : ''}
@@ -924,16 +791,16 @@ async function onAdminAction(action, target) {
       case 'toggle-all':
         ui.showAll = !ui.showAll;
         return renderAdmin();
-      case 'to-final':
-        return toFinal();
+      case 'to-close':
+        return closeRoulette();
       case 'skip-leftover': {
-        const ok = await confirmDialog({ title: 'Ir a la final', html: 'Los premios sobrantes que no se sortearon quedan sin asignar. Ya no se van a poder sortear.', ok: 'Ir a la final' });
+        const ok = await confirmDialog({ title: 'Cerrar la ruleta', html: 'Los premios sobrantes que no se sortearon quedan sin asignar. Ya no se van a poder sortear.', ok: 'Cerrar la ruleta' });
         if (!ok) return;
-        await S.setPhase('final');
+        await S.setPhase('done');
         return closeAdmin();
       }
-      case 'back-first': {
-        const ok = await confirmDialog({ title: 'Volver a la primera ruleta', html: 'Se vuelve a abrir la primera ruleta para que gire más gente.', ok: 'Volver' });
+      case 'reopen': {
+        const ok = await confirmDialog({ title: 'Volver a abrir la ruleta', html: 'Se vuelve a abrir la ruleta para que gire más gente.', ok: 'Volver a abrir' });
         if (!ok) return;
         await S.setPhase('first');
         return refresh();
@@ -976,13 +843,13 @@ async function onAdminAction(action, target) {
       case 'reset': {
         const ok = await typedConfirmDialog({
           title: 'Borrar todos los datos del sorteo',
-          html: 'Se borran todas las tiradas, los sorteos de sobrantes y de la final, la cantidad de la fila y el registro. <b>No se puede deshacer.</b> El PIN se mantiene. Si querés guardar algo, descargá antes un respaldo.',
+          html: 'Se borran todas las tiradas, los sorteos de sobrantes, la cantidad de la fila y el registro. <b>No se puede deshacer.</b> El PIN se mantiene. Si querés guardar algo, descargá antes un respaldo.',
           word: 'BORRAR',
           ok: 'Borrar todo',
         });
         if (!ok) return;
         await S.resetData();
-        Object.assign(ui, { person: null, prefill: null, overlay: null, notice: '', registerError: '' });
+        Object.assign(ui, { dni: null, prefill: '', overlay: null, notice: '', registerError: '' });
         return refresh();
       }
     }
@@ -1013,18 +880,18 @@ async function onAdminForm(name, form) {
   }
 }
 
-async function toFinal() {
-  if (!state.spins.length) return alertDialog('Todavía no giró nadie', 'Para pasar a la final tiene que haber girado al menos una persona en la primera ruleta.');
+async function closeRoulette() {
+  if (!state.spins.length) return alertDialog('Todavía no giró nadie', 'Para cerrar la ruleta tiene que haber girado al menos una persona.');
   const rem = E.firstPrizeRemaining(state);
   const remTotal = E.totalRemaining(rem);
   if (remTotal > 0) {
     const n = E.leftoverEligible(state).length;
     const v = await choiceDialog({
       title: 'Quedaron premios sin salir',
-      html: `Quedaron ${plural(remTotal, 'premio', 'premios')} de la primera ruleta: ${remainingList(rem)}.<br><br>Se pueden sortear ahora con la ruleta de nombres, entre quienes giraron y no ganaron nada (${plural(n, 'persona', 'personas')}). Después sigue la final.<br><br>Una vez cerrada la primera ruleta, ya no puede girar nadie más.`,
+      html: `Quedaron ${plural(remTotal, 'premio', 'premios')}: ${remainingList(rem)}.<br><br>Se pueden sortear ahora en la ruleta, por DNI, entre quienes giraron y no ganaron nada (${plural(n, 'persona', 'personas')}).<br><br>Una vez cerrada la ruleta, ya no puede girar nadie más.`,
       choices: [
         { label: 'Cancelar', value: null },
-        { label: 'Ir a la final sin sortearlos', value: 'final' },
+        { label: 'Cerrar sin sortearlos', value: 'done' },
         { label: 'Sortear los sobrantes', value: 'leftover', kind: 'primary' },
       ],
     });
@@ -1032,14 +899,14 @@ async function toFinal() {
     await S.setPhase(v);
   } else {
     const ok = await confirmDialog({
-      title: 'Pasar a la final',
-      html: `Se cierra la primera ruleta: ya no puede girar nadie más. En la final participan las ${plural(state.spins.length, 'persona', 'personas')} que giraron.`,
-      ok: 'Pasar a la final',
+      title: 'Cerrar la ruleta',
+      html: `Ya salieron los 30 premios. Al cerrar la ruleta ya no puede girar nadie más.`,
+      ok: 'Cerrar la ruleta',
     });
     if (!ok) return;
-    await S.setPhase('final');
+    await S.setPhase('done');
   }
-  Object.assign(ui, { person: null, overlay: null, notice: '' });
+  Object.assign(ui, { dni: null, overlay: null, notice: '' });
   closeAdmin();
 }
 
@@ -1091,7 +958,7 @@ async function onRestoreFile(file) {
   try {
     await S.restoreBackup(backup);
     pinSet = await S.hasPin();
-    Object.assign(ui, { person: null, prefill: null, overlay: null, notice: '', registerError: '' });
+    Object.assign(ui, { dni: null, prefill: '', overlay: null, notice: '', registerError: '' });
     if (!pinSet && ui.adminOpen) closeAdmin();
     await refresh();
     await alertDialog('Respaldo restaurado', 'Los datos quedaron como estaban en el respaldo.');
@@ -1130,9 +997,8 @@ function bindEvents() {
     if (ui.busy || ui.spinning || !state) return;
     sound.unlock();
     keepAwake();
-    const phase = state.config.phase;
-    if (phase === 'first') spinFirst();
-    else spinNames(phase === 'leftover' ? 'leftover' : 'final');
+    if (state.config.phase === 'first') spinFirst();
+    else if (state.config.phase === 'leftover') spinLeftover();
   });
 
   el.side.addEventListener('submit', (e) => {
@@ -1151,26 +1017,16 @@ function bindEvents() {
     const b = e.target.closest('[data-action]');
     if (!b || ui.busy) return;
     if (b.dataset.action === 'edit-person') {
-      ui.prefill = ui.person;
-      ui.person = null;
+      ui.prefill = ui.dni;
+      ui.dni = null;
       return render();
     }
-    if (b.dataset.action === 'go-final') {
-      if (!(await pinGate('Pasar a la final'))) return;
+    if (b.dataset.action === 'close-roulette') {
+      if (!(await pinGate('Cerrar la ruleta'))) return;
       try {
-        await S.setPhase('final');
+        await S.setPhase('done');
       } catch (err) {
-        await alertDialog('No se pudo pasar a la final', errorText(err));
-      }
-      ui.notice = '';
-      return refresh();
-    }
-    if (b.dataset.action === 'final-unassigned') {
-      if (!(await pinGate('Dejar el premio sin asignar'))) return;
-      try {
-        await S.leaveFinalUnassigned();
-      } catch (err) {
-        await alertDialog('No se pudo completar', errorText(err));
+        await alertDialog('No se pudo cerrar la ruleta', errorText(err));
       }
       ui.notice = '';
       return refresh();
