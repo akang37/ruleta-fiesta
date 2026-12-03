@@ -20,6 +20,10 @@ const PRIZE_COLORS = {
   afeitadora: ['#5ccf6a', '#1a1238'],
   multigroom: ['#e0457b', '#ffffff'],
   recortador: ['#c9e265', '#1a1238'],
+  termo: ['#4fd3ff', '#1a1238'],
+  tablapicada: ['#a0622d', '#ffffff'],
+  tablita: ['#f1e3c4', '#1a1238'],
+  matelisto: ['#1f7a3a', '#ffffff'],
 };
 const BLANK_COLORS = ['#2c2460', '#cfc6f0'];
 const DNI_COLORS = [
@@ -332,7 +336,7 @@ async function spinLeftover() {
 
 function renderDone() {
   showScreen('done');
-  const delivered = 30 - E.totalRemaining(E.firstPrizeRemaining(state));
+  const delivered = E.TOTAL_PRIZE_UNITS - E.totalRemaining(E.firstPrizeRemaining(state));
   $('#screen-done').innerHTML = `<div class="closing">
       <p class="kicker">${esc(state.config.title)}</p>
       <h2 class="display">¡Terminó la ruleta!</h2>
@@ -692,7 +696,7 @@ async function renderAdmin() {
           <div class="stat"><b>${st.spins.length}</b><span>giraron</span></div>
           <div class="stat"><b>${winnersCount}</b><span>ganaron en la ruleta</span></div>
           <div class="stat"><b>${pending ?? '—'}</b><span>faltan girar (según el último número)</span></div>
-          <div class="stat"><b>${remTotal}</b><span>premios que quedan de 30</span></div>
+          <div class="stat"><b>${remTotal}</b><span>premios que quedan de ${E.TOTAL_PRIZE_UNITS}</span></div>
         </div>
         ${queueForm}
         ${warnings}
@@ -900,7 +904,7 @@ async function closeRoulette() {
   } else {
     const ok = await confirmDialog({
       title: 'Cerrar la ruleta',
-      html: `Ya salieron los 30 premios. Al cerrar la ruleta ya no puede girar nadie más.`,
+      html: `Ya salieron los ${E.TOTAL_PRIZE_UNITS} premios. Al cerrar la ruleta ya no puede girar nadie más.`,
       ok: 'Cerrar la ruleta',
     });
     if (!ok) return;

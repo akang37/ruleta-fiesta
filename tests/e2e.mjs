@@ -204,7 +204,7 @@ async function part1() {
     await page.fill('#queueInput', '100');
     await page.submit('[data-form=queue]');
     await page.waitFor(`document.querySelector('#admin').textContent.includes('Último número cargado: 100')`);
-    ok((await page.text('#admin')).includes('30 papelitos con premio y 70 papelitos sin premio'), 'bowl con 100 personas: 30 con premio y 70 sin premio');
+    ok((await page.text('#admin')).includes('41 papelitos con premio y 59 papelitos sin premio'), 'bowl con 100 personas: 41 con premio y 59 sin premio');
     await page.clickText('Volver a la ruleta', '#admin');
 
     await page.waitFor(`!!document.querySelector('#registerForm')`);
@@ -327,7 +327,7 @@ async function part1() {
       ok((await page.eval(`document.querySelector('.stat b').textContent`)) === '6', 'restaurar el respaldo recupera las 6 tiradas');
     }
     ok((await page.text('#admin')).includes('Lista para funcionar sin internet'), 'el panel indica "Lista para funcionar sin internet"');
-    ok((await page.text('#admin')).includes('Versión 1.1.0'), 'el panel muestra la versión 1.1.0');
+    ok((await page.text('#admin')).includes('Versión 1.2.0'), 'el panel muestra la versión 1.2.0');
     await page.shot('14-panel');
     await page.clickText('Volver a la ruleta', '#admin');
 
@@ -397,7 +397,7 @@ async function part2() {
     await openAdmin(page, '2468');
     ok(true, 'el PIN sigue siendo el mismo después de actualizar');
     const adminText = await page.text('#admin');
-    ok(adminText.includes('Versión 1.1.0'), 'el panel muestra la versión 1.1.0');
+    ok(adminText.includes('Versión 1.2.0'), 'el panel muestra la versión 1.2.0');
     ok(adminText.includes('30123456') && !adminText.includes('Ana'), 'la tirada anterior se mantiene, sin el nombre');
     ok(adminText.includes('Último número cargado: 50'), 'se mantiene la cantidad de la fila');
     await page.clickText('Volver a la ruleta', '#admin');

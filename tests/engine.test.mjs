@@ -27,8 +27,18 @@ function setQueue(state, n) {
 // Desvío máximo tolerado para una proporción estimada con `runs` muestras (5 sigmas).
 const tol = (p, runs) => 5 * Math.sqrt((p * (1 - p)) / runs);
 
-test('hay 30 premios', () => {
-  assert.equal(TOTAL_UNITS, 30);
+test('hay 41 premios', () => {
+  assert.equal(TOTAL_UNITS, 41);
+  assert.equal(E.TOTAL_PRIZE_UNITS, 41);
+});
+
+test('premios sumados a último momento', () => {
+  const units = Object.fromEntries(E.FIRST_PRIZES.map((p) => [p.name, p.units]));
+  assert.equal(units['Termo'], 1);
+  assert.equal(units['Tabla de picada'], 2);
+  assert.equal(units['Tablita chiquita'], 3);
+  assert.equal(units['Matelisto'], 5);
+  assert.equal(new Set(E.FIRST_PRIZES.map((p) => p.id)).size, E.FIRST_PRIZES.length, 'ids sin repetir');
 });
 
 test('ya no existe la ruleta final', () => {
@@ -76,14 +86,14 @@ test('sin cantidad de fila cargada no hay papelitos sin premio', () => {
   assert.equal(b.blanks, 0);
 });
 
-test('bowl inicial con 50 personas: 30 premios y 20 sin premio', () => {
+test('bowl inicial con 50 personas: 41 premios y 9 sin premio', () => {
   const b = E.firstBowl(emptyState(50));
-  assert.equal(b.prizeTickets, 30);
-  assert.equal(b.blanks, 20);
+  assert.equal(b.prizeTickets, 41);
+  assert.equal(b.blanks, 9);
   assert.equal(b.total, 50);
 });
 
-test('si giran exactamente los contados, salen los 30 premios y ninguno sobra', () => {
+test('si giran exactamente los contados, salen los 41 premios y ninguno sobra', () => {
   for (let run = 0; run < 300; run++) {
     const st = emptyState(50);
     for (let i = 0; i < 50; i++) spin(st, i + 1);
@@ -105,7 +115,7 @@ test('es justo: la chance de cada premio no depende del lugar en la fila (simula
     }
   }
   const expected = Object.fromEntries(E.FIRST_PRIZES.map((p) => [p.id, p.units / N]));
-  expected.none = (N - 30) / N;
+  expected.none = (N - TOTAL_UNITS) / N;
   positions.forEach((pos, k) => {
     for (const [id, p] of Object.entries(expected)) {
       const got = (counts[k][id] || 0) / runs;
@@ -136,7 +146,7 @@ test('es aleatorio: cada reparto tiene la misma probabilidad (caso chico exhaust
 });
 
 test('si giran menos de los contados, sobran premios (en promedio los esperados)', () => {
-  // Se cargaron 60, giraron 54: sobran en promedio 30 * 6/60 = 3 premios.
+  // Se cargaron 60, giraron 54: sobran en promedio 41 * 6/60 = 4,1 premios.
   const runs = 4000;
   let left = 0;
   for (let r = 0; r < runs; r++) {
@@ -144,7 +154,7 @@ test('si giran menos de los contados, sobran premios (en promedio los esperados)
     for (let i = 0; i < 54; i++) spin(st, i + 1);
     left += E.totalRemaining(E.firstPrizeRemaining(st));
   }
-  assert.ok(Math.abs(left / runs - 3) < 0.15, `promedio ${left / runs}`);
+  assert.ok(Math.abs(left / runs - 4.1) < 0.15, `promedio ${left / runs}`);
 });
 
 test('si giran más de los contados, los premios se agotan y los últimos sacan sin premio', () => {
@@ -193,7 +203,7 @@ test('los sectores de la ruleta son proporcionales a los papelitos', () => {
   const angle = (pred) => segs.filter(pred).reduce((a, s) => a + (s.end - s.start), 0);
   assert.ok(Math.abs(angle((s) => s.prizeId === 'samsung') - 360 * 12 / 60) < 1e-9);
   assert.ok(Math.abs(angle((s) => s.prizeId === 'secador') - 360 * 1 / 60) < 1e-9);
-  assert.ok(Math.abs(angle((s) => !s.prizeId) - 360 * 30 / 60) < 1e-9);
+  assert.ok(Math.abs(angle((s) => !s.prizeId) - 360 * (60 - TOTAL_UNITS) / 60) < 1e-9);
   assert.equal(segs[segs.length - 1].end, 360);
 });
 
@@ -241,7 +251,7 @@ test('sobrantes: participan solo los DNI que giraron y no ganaron', () => {
 test('sobrantes: estado y orden de los premios que quedan', () => {
   const st = stateWithSpins([['1', null], ['2', null]]);
   const s = E.leftoverStatus(st);
-  assert.equal(s.units.length, 30);
+  assert.equal(s.units.length, TOTAL_UNITS);
   assert.equal(s.nextPrizeId, 'samsung');
   assert.equal(s.done, false);
   st.leftover.push({ id: 1, prizeId: 'samsung', dni: '1', outcome: 'won', ts: 3 });

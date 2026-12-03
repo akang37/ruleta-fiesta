@@ -11,7 +11,14 @@ export const FIRST_PRIZES = Object.freeze([
   { id: 'afeitadora', name: 'Afeitadora Philips', units: 1 },
   { id: 'multigroom', name: 'Multigroom Philips', units: 2 },
   { id: 'recortador', name: 'Recortador de precisión Philips', units: 1 },
+  { id: 'termo', name: 'Termo', units: 1 },
+  { id: 'tablapicada', name: 'Tabla de picada', units: 2 },
+  { id: 'tablita', name: 'Tablita chiquita', units: 3 },
+  { id: 'matelisto', name: 'Matelisto', units: 5 },
 ].map(Object.freeze));
+
+/** Cantidad total de premios de la ruleta (suma de unidades). */
+export const TOTAL_PRIZE_UNITS = FIRST_PRIZES.reduce((a, p) => a + p.units, 0);
 
 export const NO_PRIZE_TEXT = 'Uy, eso estuvo cerquita...';
 export const NO_PRIZE_LABEL = 'Sin premio';
